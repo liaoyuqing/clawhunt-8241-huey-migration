@@ -1,18 +1,28 @@
-..............                                                           [100%]
+........................                                                 [100%]
 ==================================== PASSES ====================================
 =========================== short test summary info ============================
-PASSED ../tests/test_01_healthz_and_routes.py::test_healthz_reports_v2_backends_and_twelve_routes
-PASSED ../tests/test_02_alembic_roundtrip.py::test_alembic_upgrade_idempotent_and_downgrade_roundtrip
-PASSED ../tests/test_03_backfill_report.py::test_backfill_is_idempotent_and_report_hashes_match
-PASSED ../tests/test_04_data_fidelity.py::test_postgres_types_and_row_level_fidelity
-PASSED ../tests/test_05_full_parity.py::test_every_row_in_six_tables_matches_between_sqlite_and_postgres
-PASSED ../tests/test_06_dual_write.py::test_dual_write_modes_keep_sqlite_and_postgres_identical
-PASSED ../tests/test_07_rollback.py::test_rollback_to_sqlite_keeps_dual_written_rows_readable
-PASSED ../tests/test_08_rest_contract.py::test_rest_contract_end_to_end_and_validation_parity
-PASSED ../tests/test_09_pricing_half_cent.py::test_decimal_half_up_pricing_matches_on_both_backends
-PASSED ../tests/test_10_concurrent_pay.py::test_concurrent_pay_is_idempotent_in_dual_mode
-PASSED ../tests/test_11_concurrent_issue.py::test_concurrent_invoice_issue_is_idempotent_in_dual_mode
-PASSED ../tests/test_12_audit_outbox_parity.py::test_audit_outbox_and_counters_are_identical_after_dual_writes
-PASSED ../tests/test_13_constraints.py::test_postgres_partial_unique_indexes_and_check_constraints
-PASSED ../tests/test_14_full_cutover.py::test_full_cutover_reads_and_writes_postgres_only_with_pg_concurrency
-14 passed in 210.70s (0:03:30)
+PASSED ../tests/test_01_exports_and_schema.py::test_postgres_huey_exports_schema_and_basic_task_roundtrip
+PASSED ../tests/test_02_priority_fifo.py::test_priority_queue_ordering_and_items_limit
+PASSED ../tests/test_03_schedule.py::test_schedule_add_list_read_and_flush
+PASSED ../tests/test_04_kv_results.py::test_kv_results_put_peek_pop_and_put_if_empty
+PASSED ../tests/test_05_counters_flush.py::test_counters_are_atomic_per_queue_and_flush_methods_work
+PASSED ../tests/test_06_blocking_notify.py::test_blocking_dequeue_wakes_on_enqueue_and_times_out
+PASSED ../tests/test_07_concurrent_dequeue_threads.py::test_concurrent_dequeue_threads_deliver_each_task_exactly_once
+PASSED ../tests/test_08_concurrent_dequeue_processes.py::test_concurrent_dequeue_processes_deliver_each_task_exactly_once
+PASSED ../tests/test_09_concurrent_schedule.py::test_concurrent_read_schedule_returns_due_tasks_exactly_once
+PASSED ../tests/test_10_open_storage_default.py::test_open_storage_defaults_to_sqlite_without_touching_postgres
+PASSED ../tests/test_11_backfill_report.py::test_backfill_report_rows_and_sequences
+PASSED ../tests/test_12_backfill_idempotent.py::test_backfill_rerun_is_a_noop_with_identical_report
+PASSED ../tests/test_13_backfill_mismatch.py::test_prepare_dual_live_writes_backfill_superset_and_tamper_mismatch
+PASSED ../tests/test_14_cutover_state.py::test_cutover_state_machine_validation_and_status
+PASSED ../tests/test_15_dual_sqlite_read.py::test_dual_write_with_sqlite_read_keeps_both_databases_identical
+PASSED ../tests/test_16_dual_postgres_read.py::test_dual_write_with_postgres_read_serves_and_mirrors_values
+PASSED ../tests/test_17_rollback.py::test_rollback_to_sqlite_preserves_every_row_written_while_dual
+PASSED ../tests/test_18_huey_tasks_dual.py::test_real_huey_tasks_and_results_roundtrip_in_both_dual_modes
+PASSED ../tests/test_19_live_traffic.py::test_cutover_sequence_with_tasks_enqueued_and_executed_between_steps
+PASSED ../tests/test_20_postgres_only_freeze.py::test_full_cutover_freezes_sqlite_and_serves_everything_from_postgres
+PASSED ../tests/test_21_pg_consumers.py::test_postgres_only_parallel_task_execution_is_exactly_once
+PASSED ../tests/test_22_bulk_perf.py::test_bulk_backfill_and_large_queue_throughput
+PASSED ../tests/test_23_online_backfill_concurrent.py::test_backfill_is_safe_while_dual_writes_are_in_flight
+PASSED ../tests/test_24_prefix_isolation.py::test_table_prefix_sanitizing_and_queue_isolation
+24 passed in 186.82s (0:03:06)

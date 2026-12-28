@@ -1,5 +1,5 @@
 #!/bin/bash
-# Harbor verifier entry point: runs the 14 pytest assertions and writes reward.txt.
+# Harbor verifier entry point: runs the hidden pytest checks against the workspace at /app.
 set -uo pipefail
 LOG_DIR="${VERIFIER_LOG_DIR:-/logs/verifier}"
 mkdir -p "$LOG_DIR" 2>/dev/null || true

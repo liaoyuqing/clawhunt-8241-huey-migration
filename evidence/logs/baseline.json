@@ -2,8 +2,8 @@
   "name": "baseline",
   "mode": "baseline",
   "mutant": null,
-  "verifier_exit": 1,
+  "verifier_exit": 2,
   "reward": "0",
-  "elapsed_sec": 25.4,
+  "elapsed_sec": 19.7,
   "app_dir": "E:\\AI\u63a5\u5355\\Clawhunt-6\\delivery\\work\\8241\\runs\\baseline\\app"
 }

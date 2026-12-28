@@ -1,38 +1,33 @@
-# Milestones, dependency graph and checkpoints
+# Milestones, dependency graph and checkpoints — Huey 3.0.3 → PostgreSQL 16 upgrade + online migration
 
-Task: MemberHub v1 (SQLite) → v2 (PostgreSQL 16) migration with dual-write cutover, rollback, verified idempotent backfill and a Harbor grading suite.
+Source project: **Huey** (https://github.com/coleifer/huey, MIT, Charles Leifer). Baseline tag **3.0.3** (short `98fac4e`); the first-class PostgreSQL capability is present in upstream **3.2.0** (short `f5af517`): `PostgresStorage` / `PostgresHuey` with LISTEN/NOTIFY blocking dequeue and `FOR UPDATE SKIP LOCKED`. The online SQLite→PostgreSQL migration layer (`huey.migration`) is the task-specific engineering surface on top of that real evolution.
 
 ```mermaid
 graph LR
-  M0[M0 Baseline + seed] --> M1[M1 Alembic v2 schema]
-  M0 --> M2[M2 Idempotent backfill CLI]
-  M1 --> M3[M3 Dual write / cutover / rollback / concurrency]
-  M2 --> M3
-  M3 --> M4[M4 Harbor packaging + 14-test grader + reference solution]
-  M4 --> M5[M5 Mutants + model trial + anti-cheat + sources]
+  M0[M0 Real baseline + seed] --> M1[M1 PostgreSQL storage backend]
+  M1 --> M2[M2 Migration core: kv/counter/backfill]
+  M2 --> M3[M3 Zero-downtime prepare + live-safe backfill]
+  M3 --> M4[M4 Dual-write/cutover/rollback + live Huey concurrency]
+  M4 --> M5[M5 Harbor packaging + 24 hidden checks + reference]
+  M5 --> M6[M6 12 mutants + 2 model trials + anti-cheat/provenance]
   M1 -. parallel authoring .- M2
 ```
 
-The machine-readable adjacency list is `deps.json` (nodes, edges, `parallel_groups`, critical path).
+`deps.json` holds the machine-readable adjacency list (7 nodes, 6 edges, `parallel_groups: {P1: [M1, M2]}`).
 
-| Id | Deliverable | Depends on | Parallel | Checkpoint command (from repo root) | Exit criterion |
-|---|---|---|---|---|---|
-| M0 | v1 code, deterministic seed (seed=20261228, 2500/1500/1000/5000/5000 rows), Alembic/pg driver pinned in image | — | P0 | `python tools/checkpoint.py M0` | seed SHA-256, row counts and special half-cent lease ids match |
-| M1 | `alembic.ini`, `migrations/` (revision `0001_v2_schema`), `memberhub/v2_models.py`, `pg_store.py` | M0 | P1 (with M2) | `python tools/checkpoint.py M1` | fresh reference scenario: `test_01` + `test_02` PASSED (upgrade twice, downgrade base removes all 6 tables, upgrade head) |
-| M2 | `memberhub/ops/backfill.py`, `ops/common.py` (canonical digest) | M0 (execution also needs M1 schema) | P1 | `python tools/checkpoint.py M2` | fresh scenario: `test_03/04/05` PASSED; `backfill_report.json` status ok with count+digest equality; second run inserts 0 rows |
-| M3 | `memberhub/stores.py` (mode state, DualStore, StoreManager), `ops/cutover.py`, v2 `main.py`, locking `v1_store.py` | M1, M2 | P2 | `python tools/checkpoint.py M3` | fresh scenario: `test_06..12` + `test_14` PASSED; state file ends at `postgres/postgres`; rollback reads through API and v1 store; concurrency invariants hold |
-| M4 | `task.toml`, `instruction.md`, `environment/` (Dockerfile + compose + baseline app), `solution/solve.sh`, `tests/` 14 pytest checks, `tests/test.sh` | M3 | P3 | `python tools/checkpoint.py M4` (runs two clean scenarios) | empty submission = 14 errors (reward 0); reference solution = 14 passed (reward 1) |
-| M5 | `mutants/` 8 transforms + diffs, `evidence/mutation-results.json` + report, `evidence/trial/`, `evidence/anti-cheat.md`, `sources.csv`, `sources-and-licenses.md` | M4 | P4 | `python tools/checkpoint.py M5` | 8/8 mutants killed; trial record + prompt present; anti-cheat audit present; secret-pattern scan on the repo = 0 hits |
+| Id | Deliverable | Depends on | Checkpoint (from repo root) | Exit criterion |
+|---|---|---|---|---|
+| M0 | Huey 3.0.3 tree (MIT LICENSE kept), `data/seed_huey.sqlite` written through real `SqliteStorage` methods (seed 20261228; 480/120/200/4 rows; sha256 `60ccd125…`) | — | `python tools/checkpoint.py M0` | version 3.0.3, LICENSE, no PostgresStorage in baseline, seed sha256+counts, generator present |
+| M1 | `huey/storage.py` `PostgresStorage` (typed PG schema/prefix, per-queue isolation, full BaseStorage contract, 8-thread/4-process exact-once, blocking NOTIFY, atomic schedule), `huey/api.py`/`__init__.py` `PostgresHuey` | M0 | `python tools/checkpoint.py M1` | fresh scenario: tests 01(+existing backends),02,03,06 PASSED; `class PostgresStorage` present in workspace |
+| M2 | `huey/migration.py` state/default sqlite selection, digest/canonicalisation, kv/counter/`put_if_empty` semantics, idempotent verified backfill with `ON CONFLICT` + `setval` sequence advancement | M1 | `python tools/checkpoint.py M2` | fresh scenario: tests 04,05,10,11,12 PASSED |
+| M3 | `prepare` CLI (tables + task/schedule sequence pre-seed), live-safe backfill accepting target superset with `matched_source_count`/`extra_target_count` and projection digest, dual baseline reconciliation for legacy rows, concurrent dual-write + backfill test | M2 | `python tools/checkpoint.py M3` | fresh scenario: tests 13,23 PASSED |
+| M4 | Live `MigratingStorage`/`open_storage`, state machine `sqlite/sqlite → sqlite/dual → postgres/dual → postgres/postgres`, dual parity both read directions, rollback integrity, real Huey task/result flow across cutover, postgres-only freeze + fresh read paths, exact-once threads/processes | M3 | `python tools/checkpoint.py M4` | fresh scenario: tests 07,08,09,14–21 PASSED |
+| M5 | `task.toml`, `instruction.md`, `environment/` (Dockerfile+compose+baseline+seed), `solution/solve.sh`+ref, `tests/` 24 checks + `test.sh` | M4 | `python tools/checkpoint.py M5` (two scenarios) | empty submission: collection errors, reward 0; reference: 24 passed, reward 1 |
+| M6 | `mutants/` 12 definitions + diffs, mutation report, independent model trials (attempt 1 old spec: 23/24; attempt 2 strengthened spec), anti-cheat audit, `sources.csv`/licenses | M5 | `python tools/checkpoint.py M6` | 12/12 mutants killed; trial records/prompts, anti-cheat, mutation report present; secret scan 0 |
 
-## Parallelism notes
+## Parallelism and checkpoint semantics
 
-- M1 (schema/migration) and M2 (backfill code) can be written in parallel after M0; a backfill can only run once M1's migration exists.
-- Within M4, the environment image, instruction, and tests can be authored in parallel, but the graded run needs all three.
-- M5's mutation campaign reuses the M4 harness (`tools/run_scenario.py`): each mutant gets a fresh copy of the reference-solved workspace and a fresh PostgreSQL volume, so results do not contaminate each other.
-
-## Checkpoint semantics
-
-- `tools/checkpoint.py` is host Python (standard library only) and drives Docker via `tools/run_scenario.py`.
-- M1–M4 run real scenarios and assert on fresh verifier logs / recorded state, not on prose.
-- Evidence logs land in `evidence/logs/<scenario>.log` and `evidence/verifier-logs/<scenario>/`. Checkpoint M4 takes the longest (two scenarios: baseline + reference).
-- The exact measured wall-clock times and token-accounting limits are recorded in `evidence/timing-tokens.md`.
+- M1 (PostgreSQL backend) and M2 (migration core) can be developed in parallel after M0; backfill/cutover execution depends on both.
+- `tools/checkpoint.py` is host Python (stdlib only); M1–M5 run real scenarios with `tools/run_scenario.py` and assert on fresh verifier logs; M0/M6 are offline checks.
+- Checkpoints reuse the local image `huey-8241-mig:local`, first built by `python tools/run_scenario.py --name reference --mode reference`.
+- Measured wall-clock and token-accounting limits are in `evidence/timing-tokens.md`; checkpoint outputs in `evidence/checkpoint-M0…M6.log`.

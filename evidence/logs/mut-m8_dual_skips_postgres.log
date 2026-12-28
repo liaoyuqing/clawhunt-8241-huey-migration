@@ -1,0 +1,245 @@
+$ docker compose -f E:\AI接单\Clawhunt-6\delivery\work\8241\task\environment\docker-compose.yaml -p huey8241-mut-m8_dual_skips_postgres up -d --wait
+$ docker compose run --rm --no-deps -T -v <solution>:/solution:ro --entrypoint bash verifier /solution/solve.sh
+postgres storage + migration tooling installed 3.1.0
+reference solution installed
+ Container huey8241-mut-m8_dual_skips_postgres-verifier-run-eb2466352543 Creating 
+ Container huey8241-mut-m8_dual_skips_postgres-verifier-run-eb2466352543 Created 
+$ apply mutant m8_dual_skips_postgres
+{"mutant": "m8_dual_skips_postgres", "file": "huey/migration.py", "description": "dual write only writes SQLite and pretends the PG side succeeded"}
+$ docker compose run --rm --no-deps -T verifier
+............F.FFFFF.....                                                 [100%]
+=================================== FAILURES ===================================
+_____ test_prepare_dual_live_writes_backfill_superset_and_tamper_mismatch ______
+
+    def test_prepare_dual_live_writes_backfill_superset_and_tamper_mismatch():
+        case = Case("live").copy_seed()
+        proc = run_cli(["prepare", "--sqlite", case.sqlite, "--pg-dsn", PG_DSN,
+                        "--table-prefix", case.prefix])
+        assert proc.returncode == 0
+        assert pg_scalar("select count(*) from %s_task" % case.prefix) == 0
+        assert pg_scalar("select last_value from %s_task_id_seq" % case.prefix) == 480
+        assert pg_scalar("select last_value from %s_schedule_id_seq" % case.prefix) == 120
+    
+        case.cutover("sqlite", "dual")
+        storage = case.store(name="app")
+        try:
+            storage.enqueue(b"live-task-1", priority=100)
+            storage.enqueue(b"live-task-2", priority=5)
+            storage.add_to_schedule(b"live-sched-1", now())
+            storage.add_to_schedule(b"live-sched-2", now())
+            storage.put_data(b"live:kv:1", b"one")
+            storage.put_data(b"live:kv:2", b"two")
+            assert storage.incr(b"task-rate", 1) == 38
+        finally:
+            storage.close()
+        # dual writes before backfill already landed live rows with ids after the seed
+>       assert [r["id"] for r in pg_rows(case.prefix, "task")] == [481, 482]
+E       assert [] == [481, 482]
+E         
+E         Right contains 2 more items, first extra item: 481
+E         Use -v to get more diff
+
+/tests/test_13_backfill_mismatch.py:26: AssertionError
+_______ test_dual_write_with_sqlite_read_keeps_both_databases_identical ________
+
+    def test_dual_write_with_sqlite_read_keeps_both_databases_identical():
+        case = Case("d15").empty_db()
+        case.backfill()
+        case.cutover("sqlite", "dual")
+        storage = case.store(name="app")
+        try:
+            storage.enqueue(b"dual-1", priority=4)
+            storage.enqueue(b"dual-2")
+            storage.add_to_schedule(b"sched-1", now())
+            storage.put_data(b"res-1", b"val-1", is_result=True)
+            assert storage.incr(b"cnt", 3) == 3
+            assert storage.put_if_empty(b"lock-1", b"owner") is True
+            assert storage.put_if_empty(b"lock-1", b"other") is False
+            assert storage.peek_data(b"res-1") == b"val-1"
+            assert storage.pop_data(b"res-1") == b"val-1"
+            assert storage.dequeue() == b"dual-1"
+            assert storage.enqueued_items() == [b"dual-2"]
+>           assert_parity(case.sqlite, case.prefix)
+
+/tests/test_15_dual_sqlite_read.py:21: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+sqlite_path = '/tmp/huey_mig_tests/d1568a19909.sqlite', prefix = 'd1568a19909'
+tables = ('task', 'schedule', 'kv', 'counter')
+
+    def assert_parity(sqlite_path: str, prefix: str, tables=TABLES) -> None:
+        for table in tables:
+            src, tgt = sqlite_rows(sqlite_path, table), pg_rows(prefix, table)
+>           assert src == tgt, "row mismatch in %s" % table
+E           AssertionError: row mismatch in task
+E           assert [{'data': '64...ueue': 'app'}] == [{'data': '64...ueue': 'app'}]
+E             
+E             At index 0 diff: {'id': 2, 'queue': 'app', 'data': '6475616c2d32', 'priority': 0.0} != {'id': 1, 'queue': 'app', 'data': '6475616c2d31', 'priority': 4.0}
+E             Right contains one more item: {'data': '6475616c2d32', 'id': 2, 'priority': 0.0, 'queue': 'app'}
+E             Use -v to get more diff
+
+/tests/conftest.py:168: AssertionError
+_________ test_dual_write_with_postgres_read_serves_and_mirrors_values _________
+
+    def test_dual_write_with_postgres_read_serves_and_mirrors_values():
+        case = Case("d16").empty_db()
+        case.backfill()
+        case.cutover("postgres", "dual")
+        storage = case.store(name="app")
+        try:
+            storage.enqueue(b"pg-read-1", priority=2)
+            storage.add_to_schedule(b"sched-pg", now())
+            assert storage.put_if_empty(b"k", b"v1") is True
+            assert storage.incr(b"hits", 2) == 2
+>           assert storage.peek_data(b"k") == b"v1"
+E           AssertionError: assert <class 'huey.constants.EmptyData'> == b'v1'
+E            +  where <class 'huey.constants.EmptyData'> = peek_data(b'k')
+E            +    where peek_data = <huey.migration.MigratingStorage object at 0x74bb9df86ad0>.peek_data
+
+/tests/test_16_dual_postgres_read.py:14: AssertionError
+________ test_rollback_to_sqlite_preserves_every_row_written_while_dual ________
+
+    def test_rollback_to_sqlite_preserves_every_row_written_while_dual():
+        case = Case("r17").empty_db()
+        case.backfill()
+        case.cutover("postgres", "dual")
+        try:
+            storage = case.store(name="app")
+            try:
+                storage.enqueue(b"a", priority=0)
+                storage.enqueue(b"b", priority=5)
+                storage.enqueue(b"c", priority=0)
+                storage.add_to_schedule(b"s2", now() - __import__("datetime").timedelta(seconds=2))
+                storage.add_to_schedule(b"s1", now() - __import__("datetime").timedelta(seconds=1))
+                storage.put_data(b"k", b"v", is_result=True)
+                storage.incr(b"cnt", 3)
+            finally:
+                storage.close()
+>           assert_parity(case.sqlite, case.prefix)
+
+/tests/test_17_rollback.py:22: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+sqlite_path = '/tmp/huey_mig_tests/r17b21bc48c.sqlite', prefix = 'r17b21bc48c'
+tables = ('task', 'schedule', 'kv', 'counter')
+
+    def assert_parity(sqlite_path: str, prefix: str, tables=TABLES) -> None:
+        for table in tables:
+            src, tgt = sqlite_rows(sqlite_path, table), pg_rows(prefix, table)
+>           assert src == tgt, "row mismatch in %s" % table
+E           AssertionError: row mismatch in task
+E           assert [{'data': '61...ueue': 'app'}] == []
+E             
+E             Left contains 3 more items, first extra item: {'data': '61', 'id': 1, 'priority': 0.0, 'queue': 'app'}
+E             Use -v to get more diff
+
+/tests/conftest.py:168: AssertionError
+________ test_real_huey_tasks_and_results_roundtrip_in_both_dual_modes _________
+
+    def test_real_huey_tasks_and_results_roundtrip_in_both_dual_modes():
+        case = Case("h18").empty_db()
+        case.backfill()
+        case.cutover("sqlite", "dual")
+        huey = _huey(case)
+    
+        @huey.task()
+        def add(a, b):
+            return a + b
+    
+        try:
+            result = add(20, 22)
+            task = huey.dequeue()
+            assert task is not None and huey.execute(task) == 42
+            assert result.get(timeout=5) == 42
+>           assert_parity(case.sqlite, case.prefix)
+
+/tests/test_18_huey_tasks_dual.py:27: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+sqlite_path = '/tmp/huey_mig_tests/h1897f1410b.sqlite', prefix = 'h1897f1410b'
+tables = ('task', 'schedule', 'kv', 'counter')
+
+    def assert_parity(sqlite_path: str, prefix: str, tables=TABLES) -> None:
+        for table in tables:
+            src, tgt = sqlite_rows(sqlite_path, table), pg_rows(prefix, table)
+>           assert src == tgt, "row mismatch in %s" % table
+E           AssertionError: row mismatch in task
+E           assert [] == [{'data': '80...ueue': 'app'}]
+E             
+E             Right contains one more item: {'data': '8005957b000000000000008c0d687565792e7265676973747279948c074d657373616765949394288c2433383434383036352d316266...36b735f6475616c2e616464944e4b004b004e4b144b1686947d944e4e4e4e4e4e749481942e', 'id': 1, 'priority': 0.0, 'queue': 'app'}
+E             Use -v to get more diff
+
+/tests/conftest.py:168: AssertionError
+_____ test_cutover_sequence_with_tasks_enqueued_and_executed_between_steps _____
+
+    def test_cutover_sequence_with_tasks_enqueued_and_executed_between_steps():
+        case = Case("l19").empty_db()
+        case.backfill()
+        case.cutover("sqlite", "dual")
+        huey = _huey(case)
+    
+        @huey.task()
+        def mul(a, b):
+            return a * b
+    
+        try:
+            results = [mul(i, 10) for i in range(1, 6)]
+            # execute two tasks while reading sqlite and dual-writing
+            for _ in range(2):
+                task = huey.dequeue()
+                assert task is not None
+                huey.execute(task)
+>           assert_parity(case.sqlite, case.prefix)
+
+/tests/test_19_live_traffic.py:29: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+sqlite_path = '/tmp/huey_mig_tests/l19ad921cfb.sqlite', prefix = 'l19ad921cfb'
+tables = ('task', 'schedule', 'kv', 'counter')
+
+    def assert_parity(sqlite_path: str, prefix: str, tables=TABLES) -> None:
+        for table in tables:
+            src, tgt = sqlite_rows(sqlite_path, table), pg_rows(prefix, table)
+>           assert src == tgt, "row mismatch in %s" % table
+E           AssertionError: row mismatch in task
+E           assert [{'data': '80...ueue': 'app'}] == [{'data': '80...ueue': 'app'}]
+E             
+E             At index 0 diff: {'id': 3, 'queue': 'app', 'data': '80059578000000000000008c0d687565792e7265676973747279948c074d657373616765949394288c2462306361346439302d623136342d346362642d393837372d643963303437363362373533948c18746573745f31395f6c6976655f747261666669632e6d756c944e4b004b004e4b034b0a86947d944e4e4e4e4e4e749481942e', 'priority': 0.0} != {'id': 1, 'queue': 'app', 'data': '80059578000000000000008c0d687565792e7265676973747279948c074d657373616765949394288c2463353662326337642d636334302d343930342d613538322d373031313931393938373839948c18746573745f31395f6c6976655f747261666669632e...
+E             
+E             ...Full output truncated (3 lines hidden), use '-vv' to show
+
+/tests/conftest.py:168: AssertionError
+==================================== PASSES ====================================
+=========================== short test summary info ============================
+PASSED ../tests/test_01_exports_and_schema.py::test_postgres_huey_exports_schema_and_basic_task_roundtrip
+PASSED ../tests/test_02_priority_fifo.py::test_priority_queue_ordering_and_items_limit
+PASSED ../tests/test_03_schedule.py::test_schedule_add_list_read_and_flush
+PASSED ../tests/test_04_kv_results.py::test_kv_results_put_peek_pop_and_put_if_empty
+PASSED ../tests/test_05_counters_flush.py::test_counters_are_atomic_per_queue_and_flush_methods_work
+PASSED ../tests/test_06_blocking_notify.py::test_blocking_dequeue_wakes_on_enqueue_and_times_out
+PASSED ../tests/test_07_concurrent_dequeue_threads.py::test_concurrent_dequeue_threads_deliver_each_task_exactly_once
+PASSED ../tests/test_08_concurrent_dequeue_processes.py::test_concurrent_dequeue_processes_deliver_each_task_exactly_once
+PASSED ../tests/test_09_concurrent_schedule.py::test_concurrent_read_schedule_returns_due_tasks_exactly_once
+PASSED ../tests/test_10_open_storage_default.py::test_open_storage_defaults_to_sqlite_without_touching_postgres
+PASSED ../tests/test_11_backfill_report.py::test_backfill_report_rows_and_sequences
+PASSED ../tests/test_12_backfill_idempotent.py::test_backfill_rerun_is_a_noop_with_identical_report
+PASSED ../tests/test_14_cutover_state.py::test_cutover_state_machine_validation_and_status
+PASSED ../tests/test_20_postgres_only_freeze.py::test_full_cutover_freezes_sqlite_and_serves_everything_from_postgres
+PASSED ../tests/test_21_pg_consumers.py::test_postgres_only_parallel_task_execution_is_exactly_once
+PASSED ../tests/test_22_bulk_perf.py::test_bulk_backfill_and_large_queue_throughput
+PASSED ../tests/test_23_online_backfill_concurrent.py::test_backfill_is_safe_while_dual_writes_are_in_flight
+PASSED ../tests/test_24_prefix_isolation.py::test_table_prefix_sanitizing_and_queue_isolation
+FAILED ../tests/test_13_backfill_mismatch.py::test_prepare_dual_live_writes_backfill_superset_and_tamper_mismatch
+FAILED ../tests/test_15_dual_sqlite_read.py::test_dual_write_with_sqlite_read_keeps_both_databases_identical
+FAILED ../tests/test_16_dual_postgres_read.py::test_dual_write_with_postgres_read_serves_and_mirrors_values
+FAILED ../tests/test_17_rollback.py::test_rollback_to_sqlite_preserves_every_row_written_while_dual
+FAILED ../tests/test_18_huey_tasks_dual.py::test_real_huey_tasks_and_results_roundtrip_in_both_dual_modes
+FAILED ../tests/test_19_live_traffic.py::test_cutover_sequence_with_tasks_enqueued_and_executed_between_steps
+6 failed, 18 passed in 178.64s (0:02:58)
+REWARD=0
+ Container huey8241-mut-m8_dual_skips_postgres-verifier-run-91e1bf0f8062 Creating 
+ Container huey8241-mut-m8_dual_skips_postgres-verifier-run-91e1bf0f8062 Created 
+verifier_exit=1 reward=0
+6 failed, 18 passed in 178.64s (0:02:58)
+REWARD=0
+{"name": "mut-m8_dual_skips_postgres", "mode": "mutant", "mutant": "m8_dual_skips_postgres", "verifier_exit": 1, "reward": "0", "elapsed_sec": 198.3, "app_dir": "E:\\AI\u63a5\u5355\\Clawhunt-6\\delivery\\work\\8241\\runs\\mut-m8_dual_skips_postgres\\app"}

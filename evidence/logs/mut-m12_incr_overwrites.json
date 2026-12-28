@@ -1,0 +1,9 @@
+{
+  "name": "mut-m12_incr_overwrites",
+  "mode": "mutant",
+  "mutant": "m12_incr_overwrites",
+  "verifier_exit": 1,
+  "reward": "0",
+  "elapsed_sec": 419.9,
+  "app_dir": "E:\\AI\u63a5\u5355\\Clawhunt-6\\delivery\\work\\8241\\runs\\mut-m12_incr_overwrites\\app"
+}

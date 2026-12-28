@@ -1,0 +1,11 @@
+--- a/huey/migration.py
++++ b/huey/migration.py
+@@ -61,8 +61,6 @@
+     write = state.get("write_backend")
+     if read not in READ_BACKENDS or write not in WRITE_BACKENDS:
+         raise ValueError("invalid backend state: %r" % (state,))
+-    if (read, write) not in ALLOWED_STATES:
+-        raise ValueError("unsupported backend combination read=%s write=%s" % (read, write))
+     return {"read_backend": read, "write_backend": write}
+ 
+ 

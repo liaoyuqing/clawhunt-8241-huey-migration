@@ -1,195 +1,208 @@
-"""Shared helpers for the MemberHub v1->v2 migration grading suite."""
+"""Shared helpers for the Huey 3.0.3 -> PostgreSQL upgrade + online migration suite."""
 from __future__ import annotations
 
 import hashlib
 import json
 import os
+import shutil
 import sqlite3
 import subprocess
 import sys
 import time
-from datetime import date, datetime, timezone
+import uuid
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-import httpx
+import psycopg
 import pytest
-import sqlalchemy as sa
 
-APP = "/app"
-APP_URL = os.environ.get("APP_URL", "http://app:8000")
-PG_URL = os.environ["MEMBERHUB_PG_URL"]
-SQLITE_PATH = os.environ.get("MEMBERHUB_SQLITE_PATH", "/app/data/memberhub.db")
-STATE_FILE = os.environ.get("MEMBERHUB_STATE_FILE", "/app/data/backends.json")
-NOW = os.environ.get("MEMBERHUB_NOW", "2026-12-28T09:00:00Z")
+PG_DSN = os.environ.get("HUEY_PG_DSN", "postgresql://memberhub@db:5432/memberhub")
+SEED = "/app/data/seed_huey.sqlite"
+WORK = Path("/tmp/huey_mig_tests")
+WORK.mkdir(parents=True, exist_ok=True)
 
-TABLE_COLUMNS: dict[str, list[str]] = {
-    "members": ["id", "name", "tier", "status", "seat_limit", "created_at", "updated_at", "deleted_at"],
-    "leases": ["id", "member_id", "unit_count", "start_date", "end_date", "billing_day", "daily_rate_cents", "status", "created_at", "updated_at"],
-    "invoices": ["id", "invoice_no", "lease_id", "member_id", "period_start", "period_end", "days", "subtotal_cents", "discount_cents", "amount_cents", "status", "issued_at", "due_date", "paid_at", "created_at", "updated_at", "deleted_at"],
-    "audit_events": ["id", "entity_type", "entity_id", "action", "actor", "payload", "created_at"],
-    "outbox_events": ["id", "dedupe_key", "topic", "aggregate_type", "aggregate_id", "payload", "created_at", "published_at"],
-    "counters": ["name", "value"],
+COLS = {
+    "task": ["id", "queue", "data", "priority"],
+    "schedule": ["id", "queue", "data", "timestamp"],
+    "kv": ["queue", "key", "value"],
+    "counter": ["queue", "key", "value"],
 }
-TABLE_ORDER = ["members", "leases", "invoices", "audit_events", "outbox_events", "counters"]
-TS_COLS = {"created_at", "updated_at", "deleted_at", "issued_at", "paid_at", "published_at"}
-DATE_COLS = {"start_date", "end_date", "period_start", "period_end", "due_date"}
-
-_engine = None
-
-
-def engine() -> sa.Engine:
-    global _engine
-    if _engine is None:
-        _engine = sa.create_engine(PG_URL, pool_pre_ping=True, future=True)
-    return _engine
-
-
-def cli_env() -> dict:
-    env = dict(os.environ)
-    env.setdefault("PYTHONPATH", APP)
-    return env
-
-
-def run_cli(args: list[str], check: bool = True, timeout: int = 180) -> subprocess.CompletedProcess:
-    proc = subprocess.run(args, cwd=APP, env=cli_env(), capture_output=True, text=True, timeout=timeout)
-    if check and proc.returncode != 0:
-        raise AssertionError(
-            f"command failed ({proc.returncode}): {' '.join(args)}\nstdout: {proc.stdout[-800:]}\nstderr: {proc.stderr[-1200:]}"
-        )
-    return proc
-
-
-def wait_health(read: str, write: str, timeout: float = 20.0) -> dict:
-    deadline = time.time() + timeout
-    last = None
-    while time.time() < deadline:
-        try:
-            r = httpx.get(APP_URL + "/healthz", timeout=3.0)
-            last = r.json()
-            if r.status_code == 200 and last.get("read_backend") == read and last.get("write_backend") == write:
-                return last
-        except Exception as exc:  # noqa: BLE001
-            last = repr(exc)
-        time.sleep(0.2)
-    raise AssertionError(f"healthz never reported read={read} write={write}; last={last}")
-
-
-def set_state(read: str, write: str, expect: int = 0) -> subprocess.CompletedProcess:
-    proc = run_cli(
-        [sys.executable, "-m", "memberhub.ops.cutover", "--read", read, "--write", write],
-        check=False,
-    )
-    if expect == 0:
-        if proc.returncode != 0:
-            raise AssertionError(f"cutover {read}/{write} failed: {proc.stderr[-800:]}")
-        wait_health(read, write)
-    return proc
-
-
-def state_on_disk() -> dict:
-    return json.loads(Path(STATE_FILE).read_text(encoding="utf-8"))
+TABLES = ("task", "schedule", "kv", "counter")
+SEED_COUNTS = {"task": 480, "schedule": 120, "kv": 200, "counter": 4}
 
 
 @pytest.fixture(scope="session", autouse=True)
-def prepared_environment():
-    """Run the same setup any solver would run: migrate, backfill, cut over."""
-    run_cli(["alembic", "-c", "alembic.ini", "upgrade", "head"])
-    run_cli([sys.executable, "-m", "memberhub.ops.backfill"])
-    run_cli([sys.executable, "-m", "memberhub.ops.cutover", "--read", "postgres", "--write", "dual"])
-    wait_health("postgres", "dual")
-    yield
+def required_upgrade_present():
+    """An untouched 3.0.3 baseline has neither PostgresHuey nor huey.migration."""
+    from huey import PostgresHuey  # noqa: F401
+    from huey.storage import PostgresStorage  # noqa: F401
+    import huey.migration as migration
+    assert hasattr(migration, "open_storage") and hasattr(migration, "backfill")
+    assert hasattr(migration, "MigratingStorage")
+
+
+def uid(tag: str) -> str:
+    return "%s%s" % (tag, uuid.uuid4().hex[:8])
+
+
+def cli_env(**overrides) -> dict:
+    env = dict(os.environ)
+    env["HUEY_PG_DSN"] = PG_DSN
+    for key in ("HUEY_STATE_FILE", "HUEY_BACKFILL_REPORT", "HUEY_SQLITE_PATH", "HUEY_TABLE_PREFIX"):
+        env.pop(key, None)
+    env.update({k: str(v) for k, v in overrides.items()})
+    return env
+
+
+TRANSIENT_DB = ("server closed the connection unexpectedly", "connection refused", "could not connect to server", "the database system is starting up", "the database system is shutting down", "ssl connection has been closed unexpectedly", "connection already closed")
+
+
+def run_cli(args: list[str], env: dict | None = None, check: bool = True, timeout: int = 180) -> subprocess.CompletedProcess:
+    proc = None
+    for attempt in range(5):
+        proc = subprocess.run([sys.executable, "-m", "huey.migration"] + args, cwd="/app",
+                              env=env or cli_env(), capture_output=True, text=True, timeout=timeout)
+        if proc.returncode == 0 or not any(m in (proc.stderr or "").lower() for m in TRANSIENT_DB):
+            break
+        time.sleep(1.0 + attempt)
+    if check and proc.returncode != 0:
+        raise AssertionError("cli failed rc=%s: %s\nstdout=%s\nstderr=%s" % (
+            proc.returncode, args, proc.stdout[-600:], proc.stderr[-1200:]))
+    return proc
+
+
+class Case:
+    def __init__(self, tag: str):
+        self.prefix = uid(tag)
+        self.sqlite = str(WORK / (self.prefix + ".sqlite"))
+        self.state = str(WORK / (self.prefix + ".state.json"))
+        self.report = str(WORK / (self.prefix + ".report.json"))
+
+    def copy_seed(self) -> "Case":
+        shutil.copyfile(SEED, self.sqlite)
+        return self
+
+    def empty_sqlite(self) -> "Case":
+        if os.path.exists(self.sqlite):
+            os.unlink(self.sqlite)
+        return self
+
+    def empty_db(self) -> "Case":
+        from huey.storage import SqliteStorage
+        self.empty_sqlite()
+        SqliteStorage(name="app", filename=self.sqlite).close()
+        return self
+
+    def backfill(self, expect: int = 0, extra: list[str] | None = None) -> subprocess.CompletedProcess:
+        args = ["backfill", "--sqlite", self.sqlite, "--pg-dsn", PG_DSN,
+                "--table-prefix", self.prefix, "--report", self.report] + (extra or [])
+        return run_cli(args, check=False) if expect not in (0,) else run_cli(args)
+
+    def cutover(self, read: str, write: str, expect: int = 0, env: dict | None = None) -> subprocess.CompletedProcess:
+        args = ["cutover", "--read", read, "--write", write, "--state", self.state]
+        proc = run_cli(args, env=env, check=False)
+        assert proc.returncode == expect, (proc.returncode, proc.stderr[-500:])
+        return proc
+
+    def store(self, name: str = "huey", **kwargs):
+        from huey.migration import open_storage
+        return open_storage(name=name, sqlite_path=self.sqlite, pg_dsn=PG_DSN,
+                            state_path=self.state, table_prefix=self.prefix, **kwargs)
+
+    def report_json(self) -> dict:
+        return json.loads(Path(self.report).read_text(encoding="utf-8"))
 
 
 @pytest.fixture()
-def client():
-    with httpx.Client(base_url=APP_URL, timeout=60.0) as c:
-        yield c
+def case() -> Case:
+    return Case("t")
 
 
-def api() -> httpx.Client:
-    return httpx.Client(base_url=APP_URL, timeout=90.0)
-
-
-def _canon_value(value):
-    if isinstance(value, datetime):
-        dt = value if value.tzinfo else value.replace(tzinfo=timezone.utc)
-        return dt.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-    if isinstance(value, date):
-        return value.isoformat()
+def _hex(value):
+    if isinstance(value, memoryview):
+        return bytes(value).hex()
+    if isinstance(value, (bytes, bytearray)):
+        return bytes(value).hex()
     return value
 
 
-def canonical_row(table: str, row: dict) -> dict:
-    return {col: _canon_value(row[col]) for col in TABLE_COLUMNS[table]}
+def _text(value):
+    if isinstance(value, memoryview):
+        return bytes(value).decode("utf-8")
+    if isinstance(value, (bytes, bytearray)):
+        return bytes(value).decode("utf-8")
+    return value
 
 
-def _key(table: str) -> str:
-    return "name" if table == "counters" else "id"
+def canon(table: str, values) -> dict:
+    if table == "task":
+        return {"id": int(values[0]), "queue": _text(values[1]), "data": _hex(values[2]), "priority": float(values[3])}
+    if table == "schedule":
+        return {"id": int(values[0]), "queue": _text(values[1]), "data": _hex(values[2]), "timestamp": float(values[3])}
+    if table == "kv":
+        return {"queue": _text(values[0]), "key": _text(values[1]), "value": _hex(values[2])}
+    return {"queue": _text(values[0]), "key": _text(values[1]), "value": int(values[2])}
 
 
-def sqlite_rows(table: str) -> list[dict]:
-    conn = sqlite3.connect(f"file:{SQLITE_PATH}?mode=ro", uri=True)
-    conn.row_factory = sqlite3.Row
+def _order(table: str) -> str:
+    return "id" if table in ("task", "schedule") else "queue, key"
+
+
+def sqlite_rows(sqlite_path: str, table: str) -> list[dict]:
+    conn = sqlite3.connect("file:%s?mode=ro" % sqlite_path, uri=True)
     try:
-        rows = conn.execute(f"SELECT * FROM {table} ORDER BY {_key(table)}").fetchall()
-        return [canonical_row(table, dict(r)) for r in rows]
+        rows = conn.execute("select %s from %s order by %s" % (", ".join(COLS[table]), table, _order(table))).fetchall()
     finally:
         conn.close()
+    return [canon(table, r) for r in rows]
 
 
-def sqlite_scalar(sql: str, params: tuple = ()):
-    conn = sqlite3.connect(f"file:{SQLITE_PATH}?mode=ro", uri=True)
-    try:
-        return conn.execute(sql, params).fetchone()[0]
-    finally:
-        conn.close()
+def _retry_db(fn):
+    last = None
+    for attempt in range(5):
+        try:
+            return fn()
+        except Exception as exc:  # noqa: BLE001 - transient container DB blips
+            last = exc
+            time.sleep(0.8 + attempt)
+    raise last
 
 
-def pg_rows(table: str) -> list[dict]:
-    cols = ", ".join(TABLE_COLUMNS[table])
-    with engine().connect() as conn:
-        conn.execute(sa.text("SET TIME ZONE 'UTC'"))
-        rows = conn.execute(sa.text(f"SELECT {cols} FROM {table} ORDER BY {_key(table)}")).all()
-    return [canonical_row(table, dict(r._mapping)) for r in rows]
+def pg_rows(prefix: str, table: str) -> list[dict]:
+    def op():
+        with psycopg.connect(PG_DSN, autocommit=True) as conn:
+            rows = conn.execute("select %s from %s_%s order by %s" % (
+                ", ".join(COLS[table]), prefix, table, _order(table))).fetchall()
+        return [canon(table, r) for r in rows]
+    return _retry_db(op)
 
 
-def pg_scalar(sql: str, params: dict | None = None):
-    with engine().connect() as conn:
-        return conn.execute(sa.text(sql), params or {}).scalar_one()
-
-
-def table_digest(table: str, rows: list[dict]) -> tuple[int, str]:
-    lines = [
-        json.dumps(canonical_row(table, r), sort_keys=True, separators=(",", ":"), ensure_ascii=False)
-        for r in sorted(rows, key=lambda r: r[_key(table)])
-    ]
+def digest(rows: list[dict]) -> str:
+    lines = [json.dumps(r, sort_keys=True, separators=(",", ":"), ensure_ascii=False) for r in rows]
     body = "\n".join(lines) + ("\n" if lines else "")
-    return len(lines), hashlib.sha256(body.encode("utf-8")).hexdigest()
+    return hashlib.sha256(body.encode("utf-8")).hexdigest()
 
 
-def create_member(client, name: str, tier: str = "silver", status: str = "active", seat_limit: int = 5) -> dict:
-    r = client.post("/members", json={"name": name, "tier": tier, "status": status, "seat_limit": seat_limit})
-    assert r.status_code == 201, r.text
-    return r.json()
+def assert_parity(sqlite_path: str, prefix: str, tables=TABLES) -> None:
+    for table in tables:
+        src, tgt = sqlite_rows(sqlite_path, table), pg_rows(prefix, table)
+        assert src == tgt, "row mismatch in %s" % table
+        assert digest(src) == digest(tgt), table
 
 
-def create_lease(client, member_id: str, start: str, end: str, billing_day: int = 5, unit_count: int = 1) -> dict:
-    r = client.post(
-        "/leases",
-        json={"member_id": member_id, "unit_count": unit_count, "start_date": start, "end_date": end, "billing_day": billing_day},
-    )
-    assert r.status_code == 201, r.text
-    return r.json()
+def pg_scalar(sql: str, params=None):
+    def op():
+        with psycopg.connect(PG_DSN, autocommit=True) as conn:
+            return conn.execute(sql, params).fetchone()[0]
+    return _retry_db(op)
 
 
-def issue(client, lease_id: str, start: str, end: str, expect: int | tuple[int, ...] = 201) -> dict:
-    r = client.post(f"/leases/{lease_id}/invoices", params={"period_start": start, "period_end": end})
-    allowed = (expect,) if isinstance(expect, int) else expect
-    assert r.status_code in allowed, r.text
-    return r.json()
+def pg_exec(sql: str, params=None):
+    def op():
+        with psycopg.connect(PG_DSN, autocommit=True) as conn:
+            return conn.execute(sql, params).rowcount
+    return _retry_db(op)
 
 
-def pay(client, invoice_id: str) -> dict:
-    r = client.post(f"/invoices/{invoice_id}/pay")
-    assert r.status_code == 200, r.text
-    return r.json()
+def now() -> datetime:
+    return datetime(2026, 12, 28, 12, 0, 0, tzinfo=timezone.utc)

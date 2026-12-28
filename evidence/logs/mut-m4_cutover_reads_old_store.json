@@ -1,9 +1,0 @@
-{
-  "name": "mut-m4_cutover_reads_old_store",
-  "mode": "mutant",
-  "mutant": "m4_cutover_reads_old_store",
-  "verifier_exit": 1,
-  "reward": "0",
-  "elapsed_sec": 190.3,
-  "app_dir": "E:\\AI\u63a5\u5355\\Clawhunt-6\\delivery\\work\\8241\\runs\\mut-m4_cutover_reads_old_store\\app"
-}

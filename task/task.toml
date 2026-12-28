@@ -1,18 +1,22 @@
 schema_version = "1.0"
 
 [task]
-name = "memberhub-v1-to-v2-migration"
-description = "Upgrade a FastAPI/SQLAlchemy membership back office from SQLite to PostgreSQL 16 with typed Alembic migrations, idempotent verified backfill, dual-write cutover, rollback and concurrency-safe idempotency."
-keywords = ["postgresql", "alembic", "database-migration", "dual-write", "fastapi", "sqlalchemy", "concurrency"]
+name = "huey-sqlite-to-postgres-upgrade"
+description = "Upgrade the real open-source Huey 3.0.3 task queue with first-class PostgreSQL 16 storage (PostgresStorage/PostgresHuey, LISTEN/NOTIFY, FOR UPDATE SKIP LOCKED) and an online SQLite-to-PostgreSQL migration tool (verified idempotent backfill with sequence advancement, dual-write, cutover and rollback)."
+keywords = ["huey", "task-queue", "postgresql", "migration", "dual-write", "cutover", "rollback", "concurrency"]
 authors = ["Northwind"]
 
 [metadata]
 author_name = "Northwind"
 category = "backend"
 difficulty = "expert"
-tags = ["backend", "database-migration", "postgresql", "fastapi", "sqlalchemy", "alembic", "dual-write", "rollback", "concurrency"]
-expert_time_estimate_min = 420
+tags = ["real-oss", "huey", "postgresql", "sqlite", "migration", "online-cutover", "task-queue", "concurrency"]
+expert_time_estimate_min = 480
 junior_time_estimate_min = 1440
+source_project = "https://github.com/coleifer/huey"
+source_license = "MIT"
+baseline_tag = "3.0.3"
+upgrade_target_tag = "3.2.0"
 
 [verifier]
 timeout_sec = 1200
@@ -26,3 +30,4 @@ cpus = 2
 memory_mb = 4096
 storage_mb = 10240
 allow_internet = false
+

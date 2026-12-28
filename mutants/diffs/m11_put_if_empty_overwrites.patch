@@ -1,0 +1,12 @@
+--- a/huey/storage.py
++++ b/huey/storage.py
+@@ -1259,7 +1259,8 @@
+         with self.db() as curs:
+             curs.execute('insert into {} (queue, key, value) '
+                          'values (%s, %s, %s) '
+-                         'on conflict do nothing'.format(self.table_kv),
++                         'on conflict (queue, key) do update set '
++                         'value = excluded.value'.format(self.table_kv),
+                          (self.name, self._key(key), value))
+             return curs.rowcount == 1
+ 

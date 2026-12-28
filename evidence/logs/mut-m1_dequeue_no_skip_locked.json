@@ -1,0 +1,9 @@
+{
+  "name": "mut-m1_dequeue_no_skip_locked",
+  "mode": "mutant",
+  "mutant": "m1_dequeue_no_skip_locked",
+  "verifier_exit": 1,
+  "reward": "0",
+  "elapsed_sec": 186.1,
+  "app_dir": "E:\\AI\u63a5\u5355\\Clawhunt-6\\delivery\\work\\8241\\runs\\mut-m1_dequeue_no_skip_locked\\app"
+}

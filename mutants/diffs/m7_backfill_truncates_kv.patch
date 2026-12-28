@@ -1,0 +1,11 @@
+--- a/huey/migration.py
++++ b/huey/migration.py
+@@ -435,7 +435,7 @@
+     with psycopg.connect(pg_dsn, autocommit=False) as pconn:
+         with pconn.cursor() as cur:
+             for table in ("task", "schedule"):
+-                _set_sequence(cur, _pg_table(simport, table) + "_id_seq", maxima[table])
++                pass  # mutant: prepare does not pre-seed sequences
+         pconn.commit()
+     return {"status": "ok", "table_prefix": simport, "sequences": maxima}
+ 

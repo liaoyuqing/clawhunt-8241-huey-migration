@@ -1,0 +1,222 @@
+....F.......F..F.....FF.                                                 [100%]
+=================================== FAILURES ===================================
+__________ test_counters_are_atomic_per_queue_and_flush_methods_work ___________
+
+    def test_counters_are_atomic_per_queue_and_flush_methods_work():
+        prefix = uid("c")
+        a = PostgresStorage(name="qa", dsn=PG_DSN, blocking=False, table_prefix=prefix)
+        b = PostgresStorage(name="qb", dsn=PG_DSN, blocking=False, table_prefix=prefix)
+        try:
+            assert a.incr(b"hit") == 1
+>           assert a.incr(b"hit", 5) == 6
+E           AssertionError: assert 5 == 6
+E            +  where 5 = incr(b'hit', 5)
+E            +    where incr = <huey.storage.PostgresStorage object at 0x7b8b35bbd650>.incr
+
+/tests/test_05_counters_flush.py:12: AssertionError
+_____ test_prepare_dual_live_writes_backfill_superset_and_tamper_mismatch ______
+
+    def test_prepare_dual_live_writes_backfill_superset_and_tamper_mismatch():
+        case = Case("live").copy_seed()
+        proc = run_cli(["prepare", "--sqlite", case.sqlite, "--pg-dsn", PG_DSN,
+                        "--table-prefix", case.prefix])
+        assert proc.returncode == 0
+        assert pg_scalar("select count(*) from %s_task" % case.prefix) == 0
+        assert pg_scalar("select last_value from %s_task_id_seq" % case.prefix) == 480
+        assert pg_scalar("select last_value from %s_schedule_id_seq" % case.prefix) == 120
+    
+        case.cutover("sqlite", "dual")
+        storage = case.store(name="app")
+        try:
+            storage.enqueue(b"live-task-1", priority=100)
+            storage.enqueue(b"live-task-2", priority=5)
+            storage.add_to_schedule(b"live-sched-1", now())
+            storage.add_to_schedule(b"live-sched-2", now())
+            storage.put_data(b"live:kv:1", b"one")
+            storage.put_data(b"live:kv:2", b"two")
+>           assert storage.incr(b"task-rate", 1) == 38
+
+/tests/test_13_backfill_mismatch.py:22: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+huey/migration.py:314: in incr
+    return self._mut_match("incr", key, amount=amount)
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+self = <huey.migration.MigratingStorage object at 0x7b8b3571cd10>
+method = 'incr', args = (b'task-rate',), kwargs = {'amount': 1}, store = None
+left = 38, right = 1
+
+    def _mut_match(self, method, *args, **kwargs):
+        store = self._write_store()
+        if store is not None:
+            return getattr(store, method)(*args, **kwargs)
+        left, right = self._both(method, *args, **kwargs)
+        if left != right:
+>           raise ConfigurationError(
+                "dual-write divergence in %s: sqlite=%r postgres=%r" % (method, left, right))
+E           huey.exceptions.ConfigurationError: dual-write divergence in incr: sqlite=38 postgres=1
+
+huey/migration.py:258: ConfigurationError
+_________ test_dual_write_with_postgres_read_serves_and_mirrors_values _________
+
+    def test_dual_write_with_postgres_read_serves_and_mirrors_values():
+        case = Case("d16").empty_db()
+        case.backfill()
+        case.cutover("postgres", "dual")
+        storage = case.store(name="app")
+        try:
+            storage.enqueue(b"pg-read-1", priority=2)
+            storage.add_to_schedule(b"sched-pg", now())
+            assert storage.put_if_empty(b"k", b"v1") is True
+            assert storage.incr(b"hits", 2) == 2
+            assert storage.peek_data(b"k") == b"v1"
+            # the value is visible in the postgres table that reads are served from
+            assert pg_scalar("select convert_from(value, 'UTF8') from %s_kv where queue='app' and key='k'" % case.prefix) == "v1"
+            assert_parity(case.sqlite, case.prefix)
+            assert storage.dequeue() == b"pg-read-1"
+            assert_parity(case.sqlite, case.prefix)
+            assert storage.pop_data(b"k") == b"v1"
+>           assert storage.incr(b"hits", 3) == 5
+
+/tests/test_16_dual_postgres_read.py:21: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+huey/migration.py:314: in incr
+    return self._mut_match("incr", key, amount=amount)
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+self = <huey.migration.MigratingStorage object at 0x7b8b357836d0>
+method = 'incr', args = (b'hits',), kwargs = {'amount': 3}, store = None
+left = 5, right = 3
+
+    def _mut_match(self, method, *args, **kwargs):
+        store = self._write_store()
+        if store is not None:
+            return getattr(store, method)(*args, **kwargs)
+        left, right = self._both(method, *args, **kwargs)
+        if left != right:
+>           raise ConfigurationError(
+                "dual-write divergence in %s: sqlite=%r postgres=%r" % (method, left, right))
+E           huey.exceptions.ConfigurationError: dual-write divergence in incr: sqlite=5 postgres=3
+
+huey/migration.py:258: ConfigurationError
+________________ test_bulk_backfill_and_large_queue_throughput _________________
+
+    def test_bulk_backfill_and_large_queue_throughput():
+        case = Case("perf").empty_db()
+        sqlite = SqliteStorage(name="app", filename=case.sqlite)
+        try:
+            for i in range(4000):
+                sqlite.enqueue(("bulk-%05d" % i).encode(), priority=i % 5)
+            for i in range(800):
+                sqlite.add_to_schedule(("sched-%04d" % i).encode(),
+                                       __import__("datetime").datetime(2026, 12, 28, 12, 0,
+                                                                             tzinfo=__import__("datetime").timezone.utc))
+            for i in range(1200):
+                sqlite.put_data(("key-%04d" % i).encode(), ("value-%04d" % i).encode())
+            sqlite.incr(b"bulk-counter", 77)
+        finally:
+            sqlite.close()
+    
+        started = time.monotonic()
+        case.backfill()
+        backfill_elapsed = time.monotonic() - started
+        assert backfill_elapsed < 60.0, backfill_elapsed
+        report = case.report_json()
+        assert report["status"] == "ok"
+        assert report["tables"]["task"]["target_count"] == 4000
+        assert report["tables"]["schedule"]["target_count"] == 800
+        assert report["tables"]["kv"]["target_count"] == 1200
+        assert report["tables"]["counter"]["target_count"] == 1
+    
+        storage = PostgresStorage(name="app", dsn=PG_DSN, blocking=False, table_prefix=case.prefix)
+        try:
+            started = time.monotonic()
+            for i in range(2000):
+                storage.enqueue(("extra-%05d" % i).encode())
+            enqueue_elapsed = time.monotonic() - started
+            assert storage.queue_size() == 6000
+            started = time.monotonic()
+            pulled = 0
+            while True:
+                item = storage.dequeue()
+                if item is None:
+                    break
+                pulled += 1
+            dequeue_elapsed = time.monotonic() - started
+            assert pulled == 6000 and storage.queue_size() == 0
+            assert enqueue_elapsed < 60.0, enqueue_elapsed
+>           assert dequeue_elapsed < 60.0, dequeue_elapsed
+E           AssertionError: 66.60165095100092
+E           assert 66.60165095100092 < 60.0
+
+/tests/test_22_bulk_perf.py:52: AssertionError
+____________ test_backfill_is_safe_while_dual_writes_are_in_flight _____________
+
+    def test_backfill_is_safe_while_dual_writes_are_in_flight():
+        case = Case("onc").copy_seed()
+        proc = run_cli(["prepare", "--sqlite", case.sqlite, "--pg-dsn", PG_DSN,
+                        "--table-prefix", case.prefix])
+        assert proc.returncode == 0
+        case.cutover("sqlite", "dual")
+    
+        errors = []
+        started = threading.Event()
+    
+        def writer():
+            from huey.migration import open_storage
+            st = open_storage(name="app", sqlite_path=case.sqlite, pg_dsn=PG_DSN,
+                              state_path=case.state, table_prefix=case.prefix)
+            started.set()
+            try:
+                for i in range(120):
+                    try:
+                        st.enqueue(("live-%04d" % i).encode(), priority=i % 3)
+                        st.add_to_schedule(("ls-%04d" % i).encode(), now())
+                        st.put_data(("lk-%04d" % i).encode(), ("lv-%04d" % i).encode())
+                        st.incr(b"live-counter", 1)
+                    except Exception as exc:  # noqa: BLE001
+                        errors.append(repr(exc))
+                        break
+            finally:
+                st.close()
+    
+        thread = threading.Thread(target=writer)
+        thread.start()
+        started.wait(5)
+        bf = subprocess.run([sys.executable, "-m", "huey.migration", "backfill", "--sqlite", case.sqlite,
+                             "--pg-dsn", PG_DSN, "--table-prefix", case.prefix, "--report", case.report],
+                            cwd="/app", env=cli_env(), capture_output=True, text=True, timeout=120)
+        thread.join(60)
+        assert not thread.is_alive()
+>       assert not errors, errors
+E       AssertionError: ["ConfigurationError('dual-write divergence in incr: sqlite=2 postgres=1')"]
+E       assert not ["ConfigurationError('dual-write divergence in incr: sqlite=2 postgres=1')"]
+
+/tests/test_23_online_backfill_concurrent.py:44: AssertionError
+==================================== PASSES ====================================
+=========================== short test summary info ============================
+PASSED ../tests/test_01_exports_and_schema.py::test_postgres_huey_exports_schema_and_basic_task_roundtrip
+PASSED ../tests/test_02_priority_fifo.py::test_priority_queue_ordering_and_items_limit
+PASSED ../tests/test_03_schedule.py::test_schedule_add_list_read_and_flush
+PASSED ../tests/test_04_kv_results.py::test_kv_results_put_peek_pop_and_put_if_empty
+PASSED ../tests/test_06_blocking_notify.py::test_blocking_dequeue_wakes_on_enqueue_and_times_out
+PASSED ../tests/test_07_concurrent_dequeue_threads.py::test_concurrent_dequeue_threads_deliver_each_task_exactly_once
+PASSED ../tests/test_08_concurrent_dequeue_processes.py::test_concurrent_dequeue_processes_deliver_each_task_exactly_once
+PASSED ../tests/test_09_concurrent_schedule.py::test_concurrent_read_schedule_returns_due_tasks_exactly_once
+PASSED ../tests/test_10_open_storage_default.py::test_open_storage_defaults_to_sqlite_without_touching_postgres
+PASSED ../tests/test_11_backfill_report.py::test_backfill_report_rows_and_sequences
+PASSED ../tests/test_12_backfill_idempotent.py::test_backfill_rerun_is_a_noop_with_identical_report
+PASSED ../tests/test_14_cutover_state.py::test_cutover_state_machine_validation_and_status
+PASSED ../tests/test_15_dual_sqlite_read.py::test_dual_write_with_sqlite_read_keeps_both_databases_identical
+PASSED ../tests/test_17_rollback.py::test_rollback_to_sqlite_preserves_every_row_written_while_dual
+PASSED ../tests/test_18_huey_tasks_dual.py::test_real_huey_tasks_and_results_roundtrip_in_both_dual_modes
+PASSED ../tests/test_19_live_traffic.py::test_cutover_sequence_with_tasks_enqueued_and_executed_between_steps
+PASSED ../tests/test_20_postgres_only_freeze.py::test_full_cutover_freezes_sqlite_and_serves_everything_from_postgres
+PASSED ../tests/test_21_pg_consumers.py::test_postgres_only_parallel_task_execution_is_exactly_once
+PASSED ../tests/test_24_prefix_isolation.py::test_table_prefix_sanitizing_and_queue_isolation
+FAILED ../tests/test_05_counters_flush.py::test_counters_are_atomic_per_queue_and_flush_methods_work
+FAILED ../tests/test_13_backfill_mismatch.py::test_prepare_dual_live_writes_backfill_superset_and_tamper_mismatch
+FAILED ../tests/test_16_dual_postgres_read.py::test_dual_write_with_postgres_read_serves_and_mirrors_values
+FAILED ../tests/test_22_bulk_perf.py::test_bulk_backfill_and_large_queue_throughput
+FAILED ../tests/test_23_online_backfill_concurrent.py::test_backfill_is_safe_while_dual_writes_are_in_flight
+5 failed, 19 passed in 374.24s (0:06:14)

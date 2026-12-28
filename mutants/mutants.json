@@ -1,68 +1,100 @@
 {
   "mutants": {
-    "m1_drop_partial_where": {
-      "file": "migrations/versions/0001_v2_schema.py",
-      "description": "Drop WHERE deleted_at IS NULL from the live-period unique index (soft-deleted duplicates become impossible / index no longer partial)",
-      "old": "        \"uq_invoices_live_period\", \"invoices\", [\"lease_id\", \"period_start\", \"period_end\"],\n        unique=True, postgresql_where=sa.text(\"deleted_at IS NULL\"),",
-      "new": "        \"uq_invoices_live_period\", \"invoices\", [\"lease_id\", \"period_start\", \"period_end\"],\n        unique=True,",
+    "m1_dequeue_no_skip_locked": {
+      "file": "huey/storage.py",
+      "description": "dequeue drops FOR UPDATE SKIP LOCKED from the task DELETE",
       "restart": false,
-      "expected_killer": "test_13_constraints"
+      "expected_killer": "test_07/test_08 concurrent dequeue",
+      "old": "                         'order by priority desc, id limit 1 '\n                         'for update skip locked) '\n                         'returning data'.format(t=self.table_task),",
+      "new": "                         'order by priority desc, id limit 1 '\n                         ') '\n                         'returning data'.format(t=self.table_task),"
     },
-    "m2_backfill_no_idempotency": {
-      "file": "memberhub/ops/backfill.py",
-      "description": "Backfill loses ON CONFLICT DO NOTHING, so a second run fails on duplicate keys",
-      "old": "                else:\n                    stmt = stmt.on_conflict_do_nothing(index_elements=[key])\n                conn.execute(stmt)",
-      "new": "                else:\n                    stmt = stmt  # mutant: plain insert, no idempotency key\n                conn.execute(stmt)",
+    "m2_no_pg_notify": {
+      "file": "huey/storage.py",
+      "description": "enqueue never sends pg_notify, so blocking consumers only wake on timeout",
       "restart": false,
-      "expected_killer": "test_03_backfill_report (and fixture re-run)"
+      "expected_killer": "test_06 blocking notify",
+      "old": "            curs.execute('select pg_notify(%s, %s)', (self.channel, ''))\n",
+      "new": "            pass  # mutant: no pg_notify\n"
     },
-    "m3_float_pricing": {
-      "file": "memberhub/pricing.py",
-      "description": "Replace Decimal ROUND_HALF_UP discount with binary float round() (banker's rounding)",
-      "old": "    discount = (subtotal * TIER_DISCOUNTS[tier]).quantize(\n        Decimal(\"1\"), rounding=ROUND_HALF_UP\n    )",
-      "new": "    discount = Decimal(int(round(float(subtotal) * float(TIER_DISCOUNTS[tier]))))  # mutant: float rounding",
-      "restart": true,
-      "expected_killer": "test_09_pricing_half_cent"
-    },
-    "m4_cutover_reads_old_store": {
-      "file": "memberhub/stores.py",
-      "description": "Read backend ignores postgres and always reads the old SQLite store",
-      "old": "        read_store = self.sqlite if read == \"sqlite\" else self.pg()",
-      "new": "        read_store = self.sqlite  # mutant: read switch always keeps the old store",
-      "restart": true,
-      "expected_killer": "test_14_full_cutover"
-    },
-    "m5_outbox_unique_removed": {
-      "file": "migrations/versions/0001_v2_schema.py",
-      "description": "Remove uniqueness from the outbox dedupe index",
-      "old": "    op.create_index(\"uq_outbox_dedupe\", \"outbox_events\", [\"dedupe_key\"], unique=True)",
-      "new": "    op.create_index(\"uq_outbox_dedupe\", \"outbox_events\", [\"dedupe_key\"])  # mutant: not unique",
+    "m3_priority_ascending": {
+      "file": "huey/storage.py",
+      "description": "dequeue orders priority ascending instead of descending",
       "restart": false,
-      "expected_killer": "test_13_constraints"
+      "expected_killer": "test_02 priority ordering",
+      "old": "                         'order by priority desc, id limit 1 '\n",
+      "new": "                         'order by priority asc, id limit 1 '\n"
     },
-    "m6_downgrade_leaves_tables": {
-      "file": "migrations/versions/0001_v2_schema.py",
-      "description": "downgrade base forgets to drop audit_events, outbox_events and counters",
-      "old": "def downgrade() -> None:\n    op.drop_table(\"counters\")\n    op.drop_table(\"outbox_events\")\n    op.drop_table(\"audit_events\")\n    op.drop_table(\"invoices\")",
-      "new": "def downgrade() -> None:\n    # mutant: audit/outbox/counters are left behind\n    op.drop_table(\"invoices\")",
+    "m4_schedule_time_shift": {
+      "file": "huey/storage.py",
+      "description": "Postgres add_to_schedule stores timestamps one hour in the future",
       "restart": false,
-      "expected_killer": "test_02_alembic_roundtrip"
+      "expected_killer": "test_03 schedule semantics (and dual parity)",
+      "old": "                 (self.name, data, ts.timestamp()))",
+      "new": "                 (self.name, data, ts.timestamp() + 3600))"
     },
-    "m7_rename_contract_field": {
-      "file": "memberhub/service.py",
-      "description": "Rename the invoice payload field amount_cents to amount",
-      "old": "        \"discount_cents\",\n        \"amount_cents\",\n        \"status\",",
-      "new": "        \"discount_cents\",\n        \"amount\",\n        \"status\",",
-      "restart": true,
-      "expected_killer": "test_08_rest_contract (and test_14)"
-    },
-    "m8_truncate_backfill": {
-      "file": "memberhub/ops/backfill.py",
-      "description": "Backfill silently truncates audit_events to 2500 rows",
-      "old": "            rows = conn.execute(f\"SELECT {cols} FROM {table} ORDER BY {order}\").fetchall()\n            out[table] = [canonical_row(table, dict(r)) for r in rows]",
-      "new": "            rows = conn.execute(f\"SELECT {cols} FROM {table} ORDER BY {order}\").fetchall()\n            if table == \"audit_events\":\n                rows = rows[:2500]  # mutant: truncated seed copy\n            out[table] = [canonical_row(table, dict(r)) for r in rows]",
+    "m5_backfill_no_on_conflict": {
+      "file": "huey/migration.py",
+      "description": "backfill inserts without ON CONFLICT, so a second run fails on duplicate keys",
       "restart": false,
-      "expected_killer": "test_03_backfill_report / test_05_full_parity"
+      "expected_killer": "test_12 backfill idempotent",
+      "old": "                    sql = \"insert into %s%s (%s) values %s on conflict %s %s\" % (\n                        tname, alias, \", \".join(collist), values_sql, conflicts[table], on_conflict[table],\n                    )",
+      "new": "                    sql = \"insert into %s%s (%s) values %s\" % (\n                        tname, alias, \", \".join(collist), values_sql,\n                    )"
+    },
+    "m6_backfill_sequence_not_advanced": {
+      "file": "huey/migration.py",
+      "description": "backfill does not advance the task/schedule id sequences after copying explicit ids",
+      "restart": false,
+      "expected_killer": "test_11 sequences / post-backfill enqueue",
+      "old": "            for table in (\"task\", \"schedule\"):\n                seq = _pg_table(simport, table) + \"_id_seq\"\n                cur.execute(\"select coalesce(max(id), 0) from %s\" % _pg_table(simport, table))\n                max_id = int(cur.fetchone()[0])\n                _set_sequence(cur, seq, max_id)",
+      "new": "            for table in (\"task\", \"schedule\"):\n                pass  # mutant: sequences not advanced after backfill"
+    },
+    "m7_backfill_truncates_kv": {
+      "file": "huey/migration.py",
+      "description": "prepare skips sequence pre-seeding, so dual writes after prepare allocate colliding ids",
+      "restart": false,
+      "expected_killer": "test_23_online_backfill / test_13 live scenario",
+      "old": "            for table in (\"task\", \"schedule\"):\n                _set_sequence(cur, _pg_table(simport, table) + \"_id_seq\", maxima[table])",
+      "new": "            for table in (\"task\", \"schedule\"):\n                pass  # mutant: prepare does not pre-seed sequences"
+    },
+    "m8_dual_skips_postgres": {
+      "file": "huey/migration.py",
+      "description": "dual write only writes SQLite and pretends the PG side succeeded",
+      "restart": false,
+      "expected_killer": "test_15/test_16 dual parity",
+      "old": "            left = getattr(self._sqlite_store(), method)(*args, **kwargs)\n            right = getattr(self._pg_store(), method)(*args, **kwargs)\n            return left, right",
+      "new": "            left = getattr(self._sqlite_store(), method)(*args, **kwargs)\n            return left, left  # mutant: secondary write skipped"
+    },
+    "m9_read_always_sqlite": {
+      "file": "huey/migration.py",
+      "description": "read backend ignores the state file and always reads SQLite",
+      "restart": false,
+      "expected_killer": "test_20/test_21 postgres-only reads",
+      "old": "        read = load_state(self.state_file)[\"read_backend\"]\n        return self._sqlite_store() if read == \"sqlite\" else self._pg_store()",
+      "new": "        return self._sqlite_store()  # mutant: state read switch ignored"
+    },
+    "m10_cutover_no_pair_validation": {
+      "file": "huey/migration.py",
+      "description": "state validation accepts unsupported read/write pairs",
+      "restart": false,
+      "expected_killer": "test_14 cutover state machine",
+      "old": "    if (read, write) not in ALLOWED_STATES:\n        raise ValueError(\"unsupported backend combination read=%s write=%s\" % (read, write))\n    return {\"read_backend\": read, \"write_backend\": write}",
+      "new": "    return {\"read_backend\": read, \"write_backend\": write}"
+    },
+    "m11_put_if_empty_overwrites": {
+      "file": "huey/storage.py",
+      "description": "put_if_empty upserts and always reports success, overwriting the existing owner",
+      "restart": false,
+      "expected_killer": "test_04/test_15/test_16 put_if_empty",
+      "old": "                         'on conflict do nothing'.format(self.table_kv),\n                         (self.name, self._key(key), value))\n            return curs.rowcount == 1",
+      "new": "                         'on conflict (queue, key) do update set '\n                         'value = excluded.value'.format(self.table_kv),\n                         (self.name, self._key(key), value))\n            return curs.rowcount == 1"
+    },
+    "m12_incr_overwrites": {
+      "file": "huey/storage.py",
+      "description": "counter upsert overwrites with the increment amount instead of adding",
+      "restart": false,
+      "expected_killer": "test_05 counters (and counter parity)",
+      "old": "                         'value = c.value + excluded.value '\n",
+      "new": "                         'value = excluded.value '\n"
     }
   }
 }

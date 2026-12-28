@@ -1,0 +1,170 @@
+$ docker compose -f E:\AI接单\Clawhunt-6\delivery\work\8241\task\environment\docker-compose.yaml -p huey8241-mut-m6_backfill_sequence_not_advanced up -d --wait
+$ docker compose run --rm --no-deps -T -v <solution>:/solution:ro --entrypoint bash verifier /solution/solve.sh
+postgres storage + migration tooling installed 3.1.0
+reference solution installed
+ Container huey8241-mut-m6_backfill_sequence_not_advanced-verifier-run-37d1bfecd1cb Creating 
+ Container huey8241-mut-m6_backfill_sequence_not_advanced-verifier-run-37d1bfecd1cb Created 
+$ apply mutant m6_backfill_sequence_not_advanced
+{"mutant": "m6_backfill_sequence_not_advanced", "file": "huey/migration.py", "description": "backfill does not advance the task/schedule id sequences after copying explicit ids"}
+$ docker compose run --rm --no-deps -T verifier
+..........F..........F..                                                 [100%]
+=================================== FAILURES ===================================
+___________________ test_backfill_report_rows_and_sequences ____________________
+
+    def test_backfill_report_rows_and_sequences():
+        case = Case("bf").copy_seed()
+        case.backfill()
+        report = case.report_json()
+        assert report["status"] == "ok"
+        assert report["table_prefix"] == case.prefix
+        assert set(report["tables"]) == set(SEED_COUNTS)
+        for table, count in SEED_COUNTS.items():
+            entry = report["tables"][table]
+            assert entry["source_count"] == count == entry["target_count"], table
+            assert entry["source_sha256"] == entry["target_sha256"]
+            assert len(entry["source_sha256"]) == 64 and entry["ok"] is True
+            assert entry["matched_source_count"] == count and entry["extra_target_count"] == 0
+        assert_parity(case.sqlite, case.prefix)
+        assert max(r["id"] for r in sqlite_rows(case.sqlite, "task")) == 480
+        assert pg_scalar("select max(id) from %s_task" % case.prefix) == 480
+    
+        storage = PostgresStorage(name="app", dsn=__import__("conftest").PG_DSN, blocking=False,
+                                 table_prefix=case.prefix)
+        try:
+>           storage.enqueue(b"new-task", priority=9)
+
+/tests/test_11_backfill_report.py:26: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+huey/storage.py:1143: in enqueue
+    curs.execute('insert into {} (queue, data, priority) '
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+self = <psycopg.Cursor [closed] [BAD] at 0x70c0843df1c0>
+query = 'insert into bf3f3a1643_task (queue, data, priority) values (%s, %s, %s)'
+params = ('app', b'new-task', 9)
+
+    def execute(
+        self,
+        query: Query,
+        params: Params | None = None,
+        *,
+        prepare: bool | None = None,
+        binary: bool | None = None,
+    ) -> Self:
+        """
+        Execute a query or command to the database.
+        """
+        try:
+            with self._conn.lock:
+                self._conn.wait(
+                    self._execute_gen(query, params, prepare=prepare, binary=binary)
+                )
+        except e._NO_TRACEBACK as ex:
+>           raise ex.with_traceback(None)
+E           psycopg.errors.UniqueViolation: duplicate key value violates unique constraint "bf3f3a1643_task_pkey"
+E           DETAIL:  Key (id)=(1) already exists.
+
+/usr/local/lib/python3.11/site-packages/psycopg/cursor.py:97: UniqueViolation
+________________ test_bulk_backfill_and_large_queue_throughput _________________
+
+    def test_bulk_backfill_and_large_queue_throughput():
+        case = Case("perf").empty_db()
+        sqlite = SqliteStorage(name="app", filename=case.sqlite)
+        try:
+            for i in range(4000):
+                sqlite.enqueue(("bulk-%05d" % i).encode(), priority=i % 5)
+            for i in range(800):
+                sqlite.add_to_schedule(("sched-%04d" % i).encode(),
+                                       __import__("datetime").datetime(2026, 12, 28, 12, 0,
+                                                                             tzinfo=__import__("datetime").timezone.utc))
+            for i in range(1200):
+                sqlite.put_data(("key-%04d" % i).encode(), ("value-%04d" % i).encode())
+            sqlite.incr(b"bulk-counter", 77)
+        finally:
+            sqlite.close()
+    
+        started = time.monotonic()
+        case.backfill()
+        backfill_elapsed = time.monotonic() - started
+        assert backfill_elapsed < 60.0, backfill_elapsed
+        report = case.report_json()
+        assert report["status"] == "ok"
+        assert report["tables"]["task"]["target_count"] == 4000
+        assert report["tables"]["schedule"]["target_count"] == 800
+        assert report["tables"]["kv"]["target_count"] == 1200
+        assert report["tables"]["counter"]["target_count"] == 1
+    
+        storage = PostgresStorage(name="app", dsn=PG_DSN, blocking=False, table_prefix=case.prefix)
+        try:
+            started = time.monotonic()
+            for i in range(2000):
+>               storage.enqueue(("extra-%05d" % i).encode())
+
+/tests/test_22_bulk_perf.py:39: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+huey/storage.py:1143: in enqueue
+    curs.execute('insert into {} (queue, data, priority) '
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+self = <psycopg.Cursor [closed] [BAD] at 0x70c0843df8a0>
+query = 'insert into perfdce07c25_task (queue, data, priority) values (%s, %s, %s)'
+params = ('app', b'extra-00000', 0)
+
+    def execute(
+        self,
+        query: Query,
+        params: Params | None = None,
+        *,
+        prepare: bool | None = None,
+        binary: bool | None = None,
+    ) -> Self:
+        """
+        Execute a query or command to the database.
+        """
+        try:
+            with self._conn.lock:
+                self._conn.wait(
+                    self._execute_gen(query, params, prepare=prepare, binary=binary)
+                )
+        except e._NO_TRACEBACK as ex:
+>           raise ex.with_traceback(None)
+E           psycopg.errors.UniqueViolation: duplicate key value violates unique constraint "perfdce07c25_task_pkey"
+E           DETAIL:  Key (id)=(1) already exists.
+
+/usr/local/lib/python3.11/site-packages/psycopg/cursor.py:97: UniqueViolation
+==================================== PASSES ====================================
+=========================== short test summary info ============================
+PASSED ../tests/test_01_exports_and_schema.py::test_postgres_huey_exports_schema_and_basic_task_roundtrip
+PASSED ../tests/test_02_priority_fifo.py::test_priority_queue_ordering_and_items_limit
+PASSED ../tests/test_03_schedule.py::test_schedule_add_list_read_and_flush
+PASSED ../tests/test_04_kv_results.py::test_kv_results_put_peek_pop_and_put_if_empty
+PASSED ../tests/test_05_counters_flush.py::test_counters_are_atomic_per_queue_and_flush_methods_work
+PASSED ../tests/test_06_blocking_notify.py::test_blocking_dequeue_wakes_on_enqueue_and_times_out
+PASSED ../tests/test_07_concurrent_dequeue_threads.py::test_concurrent_dequeue_threads_deliver_each_task_exactly_once
+PASSED ../tests/test_08_concurrent_dequeue_processes.py::test_concurrent_dequeue_processes_deliver_each_task_exactly_once
+PASSED ../tests/test_09_concurrent_schedule.py::test_concurrent_read_schedule_returns_due_tasks_exactly_once
+PASSED ../tests/test_10_open_storage_default.py::test_open_storage_defaults_to_sqlite_without_touching_postgres
+PASSED ../tests/test_12_backfill_idempotent.py::test_backfill_rerun_is_a_noop_with_identical_report
+PASSED ../tests/test_13_backfill_mismatch.py::test_prepare_dual_live_writes_backfill_superset_and_tamper_mismatch
+PASSED ../tests/test_14_cutover_state.py::test_cutover_state_machine_validation_and_status
+PASSED ../tests/test_15_dual_sqlite_read.py::test_dual_write_with_sqlite_read_keeps_both_databases_identical
+PASSED ../tests/test_16_dual_postgres_read.py::test_dual_write_with_postgres_read_serves_and_mirrors_values
+PASSED ../tests/test_17_rollback.py::test_rollback_to_sqlite_preserves_every_row_written_while_dual
+PASSED ../tests/test_18_huey_tasks_dual.py::test_real_huey_tasks_and_results_roundtrip_in_both_dual_modes
+PASSED ../tests/test_19_live_traffic.py::test_cutover_sequence_with_tasks_enqueued_and_executed_between_steps
+PASSED ../tests/test_20_postgres_only_freeze.py::test_full_cutover_freezes_sqlite_and_serves_everything_from_postgres
+PASSED ../tests/test_21_pg_consumers.py::test_postgres_only_parallel_task_execution_is_exactly_once
+PASSED ../tests/test_23_online_backfill_concurrent.py::test_backfill_is_safe_while_dual_writes_are_in_flight
+PASSED ../tests/test_24_prefix_isolation.py::test_table_prefix_sanitizing_and_queue_isolation
+FAILED ../tests/test_11_backfill_report.py::test_backfill_report_rows_and_sequences
+FAILED ../tests/test_22_bulk_perf.py::test_bulk_backfill_and_large_queue_throughput
+2 failed, 22 passed in 126.66s (0:02:06)
+REWARD=0
+ Container huey8241-mut-m6_backfill_sequence_not_advanced-verifier-run-e10f947c2099 Creating 
+ Container huey8241-mut-m6_backfill_sequence_not_advanced-verifier-run-e10f947c2099 Created 
+verifier_exit=1 reward=0
+E           psycopg.errors.UniqueViolation: duplicate key value violates unique constraint "bf3f3a1643_task_pkey"
+E           psycopg.errors.UniqueViolation: duplicate key value violates unique constraint "perfdce07c25_task_pkey"
+2 failed, 22 passed in 126.66s (0:02:06)
+REWARD=0
+{"name": "mut-m6_backfill_sequence_not_advanced", "mode": "mutant", "mutant": "m6_backfill_sequence_not_advanced", "verifier_exit": 1, "reward": "0", "elapsed_sec": 151.4, "app_dir": "E:\\AI\u63a5\u5355\\Clawhunt-6\\delivery\\work\\8241\\runs\\mut-m6_backfill_sequence_not_advanced\\app"}

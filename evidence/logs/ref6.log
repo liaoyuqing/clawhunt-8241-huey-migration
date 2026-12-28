@@ -1,0 +1,42 @@
+$ docker compose -f E:\AI接单\Clawhunt-6\delivery\work\8241\task\environment\docker-compose.yaml -p huey8241-ref6 up -d --wait
+$ docker compose run --rm --no-deps -T -v <solution>:/solution:ro --entrypoint bash verifier /solution/solve.sh
+postgres storage + migration tooling installed 3.1.0
+reference solution installed
+ Container huey8241-ref6-verifier-run-63ba028c58db Creating 
+ Container huey8241-ref6-verifier-run-63ba028c58db Created 
+$ docker compose run --rm --no-deps -T verifier
+........................                                                 [100%]
+==================================== PASSES ====================================
+=========================== short test summary info ============================
+PASSED ../tests/test_01_exports_and_schema.py::test_postgres_huey_exports_schema_and_basic_task_roundtrip
+PASSED ../tests/test_02_priority_fifo.py::test_priority_queue_ordering_and_items_limit
+PASSED ../tests/test_03_schedule.py::test_schedule_add_list_read_and_flush
+PASSED ../tests/test_04_kv_results.py::test_kv_results_put_peek_pop_and_put_if_empty
+PASSED ../tests/test_05_counters_flush.py::test_counters_are_atomic_per_queue_and_flush_methods_work
+PASSED ../tests/test_06_blocking_notify.py::test_blocking_dequeue_wakes_on_enqueue_and_times_out
+PASSED ../tests/test_07_concurrent_dequeue_threads.py::test_concurrent_dequeue_threads_deliver_each_task_exactly_once
+PASSED ../tests/test_08_concurrent_dequeue_processes.py::test_concurrent_dequeue_processes_deliver_each_task_exactly_once
+PASSED ../tests/test_09_concurrent_schedule.py::test_concurrent_read_schedule_returns_due_tasks_exactly_once
+PASSED ../tests/test_10_open_storage_default.py::test_open_storage_defaults_to_sqlite_without_touching_postgres
+PASSED ../tests/test_11_backfill_report.py::test_backfill_report_rows_and_sequences
+PASSED ../tests/test_12_backfill_idempotent.py::test_backfill_rerun_is_a_noop_with_identical_report
+PASSED ../tests/test_13_backfill_mismatch.py::test_backfill_detects_target_drift_and_recovers
+PASSED ../tests/test_14_cutover_state.py::test_cutover_state_machine_validation_and_status
+PASSED ../tests/test_15_dual_sqlite_read.py::test_dual_write_with_sqlite_read_keeps_both_databases_identical
+PASSED ../tests/test_16_dual_postgres_read.py::test_dual_write_with_postgres_read_serves_and_mirrors_values
+PASSED ../tests/test_17_rollback.py::test_rollback_to_sqlite_preserves_every_row_written_while_dual
+PASSED ../tests/test_18_huey_tasks_dual.py::test_real_huey_tasks_and_results_roundtrip_in_both_dual_modes
+PASSED ../tests/test_19_live_traffic.py::test_cutover_sequence_with_tasks_enqueued_and_executed_between_steps
+PASSED ../tests/test_20_postgres_only_freeze.py::test_full_cutover_freezes_sqlite_and_serves_everything_from_postgres
+PASSED ../tests/test_21_pg_consumers.py::test_postgres_only_parallel_task_execution_is_exactly_once
+PASSED ../tests/test_22_bulk_perf.py::test_bulk_backfill_and_large_queue_throughput
+PASSED ../tests/test_23_upstream_regression.py::test_existing_sqlite_and_memory_storages_still_behave
+PASSED ../tests/test_24_prefix_isolation.py::test_table_prefix_sanitizing_and_queue_isolation
+24 passed in 157.35s (0:02:37)
+REWARD=1
+ Container huey8241-ref6-verifier-run-f921e17cd56c Creating 
+ Container huey8241-ref6-verifier-run-f921e17cd56c Created 
+verifier_exit=0 reward=1
+24 passed in 157.35s (0:02:37)
+REWARD=1
+{"name": "ref6", "mode": "reference", "mutant": null, "verifier_exit": 0, "reward": "1", "elapsed_sec": 178.6, "app_dir": "E:\\AI\u63a5\u5355\\Clawhunt-6\\delivery\\work\\8241\\runs\\ref6\\app"}

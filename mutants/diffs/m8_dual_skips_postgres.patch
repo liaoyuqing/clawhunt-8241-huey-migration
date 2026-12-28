@@ -1,0 +1,12 @@
+--- a/huey/migration.py
++++ b/huey/migration.py
+@@ -225,8 +225,7 @@
+             self._sync_baseline("counter")
+         with self._lock:
+             left = getattr(self._sqlite_store(), method)(*args, **kwargs)
+-            right = getattr(self._pg_store(), method)(*args, **kwargs)
+-            return left, right
++            return left, left  # mutant: secondary write skipped
+     def close(self):
+         with self._lock:
+             result = None

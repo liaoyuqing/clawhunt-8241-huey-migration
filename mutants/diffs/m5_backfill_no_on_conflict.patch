@@ -1,0 +1,13 @@
+--- a/huey/migration.py
++++ b/huey/migration.py
+@@ -500,8 +500,8 @@
+                     for r in chunk:
+                         params.extend(list(r))
+                     alias = " as c" if table == "counter" else ""
+-                    sql = "insert into %s%s (%s) values %s on conflict %s %s" % (
+-                        tname, alias, ", ".join(collist), values_sql, conflicts[table], on_conflict[table],
++                    sql = "insert into %s%s (%s) values %s" % (
++                        tname, alias, ", ".join(collist), values_sql,
+                     )
+                     cur.execute(sql, params)
+                     inserted[table] += cur.rowcount if cur.rowcount > 0 else 0

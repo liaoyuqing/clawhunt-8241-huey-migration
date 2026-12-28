@@ -1,0 +1,312 @@
+$ docker compose -f E:\AI接单\Clawhunt-6\delivery\work\8241\task\environment\docker-compose.yaml -p huey8241-mut-m4_schedule_time_shift up -d --wait
+$ docker compose run --rm --no-deps -T -v <solution>:/solution:ro --entrypoint bash verifier /solution/solve.sh
+postgres storage + migration tooling installed 3.1.0
+reference solution installed
+ Container huey8241-mut-m4_schedule_time_shift-verifier-run-57c60f0887a7 Creating 
+ Container huey8241-mut-m4_schedule_time_shift-verifier-run-57c60f0887a7 Created 
+$ apply mutant m4_schedule_time_shift
+{"mutant": "m4_schedule_time_shift", "file": "huey/storage.py", "description": "Postgres add_to_schedule stores timestamps one hour in the future"}
+$ docker compose run --rm --no-deps -T verifier
+..F.....F...F.FFF.....F.                                                 [100%]
+=================================== FAILURES ===================================
+____________________ test_schedule_add_list_read_and_flush _____________________
+
+    def test_schedule_add_list_read_and_flush():
+        storage = PostgresStorage(name="sch", dsn=PG_DSN, blocking=False, table_prefix=uid("s"))
+        base = now()
+        try:
+            storage.add_to_schedule(b"s1", base + __import__("datetime").timedelta(seconds=10))
+            storage.add_to_schedule(b"s2", base + __import__("datetime").timedelta(seconds=5))
+            storage.add_to_schedule(b"s3", base + __import__("datetime").timedelta(seconds=20))
+            storage.add_to_schedule(b"s4", base - __import__("datetime").timedelta(seconds=30))
+            assert storage.scheduled_items() == [b"s4", b"s2", b"s1", b"s3"]
+            assert storage.scheduled_items(2) == [b"s4", b"s2"]
+            assert storage.schedule_size() == 4
+    
+            due = storage.read_schedule(base + __import__("datetime").timedelta(seconds=10))
+>           assert due == [b"s4", b"s2", b"s1"]
+E           AssertionError: assert [] == [b's4', b's2', b's1']
+E             
+E             Right contains 3 more items, first extra item: b's4'
+E             Use -v to get more diff
+
+/tests/test_03_schedule.py:19: AssertionError
+_________ test_concurrent_read_schedule_returns_due_tasks_exactly_once _________
+
+    def test_concurrent_read_schedule_returns_due_tasks_exactly_once():
+        prefix = uid("r")
+        base = now()
+        producer = PostgresStorage(name="rs", dsn=PG_DSN, blocking=False, table_prefix=prefix)
+        due = {("due-%03d" % i).encode() for i in range(100)}
+        for i in range(100):
+            producer.add_to_schedule(("due-%03d" % i).encode(), base - timedelta(seconds=100 - i))
+        for i in range(20):
+            producer.add_to_schedule(("later-%03d" % i).encode(), base + timedelta(minutes=10 + i))
+        producer.close()
+    
+        collected: list[bytes] = []
+        lock = threading.Lock()
+    
+        def worker():
+            storage = PostgresStorage(name="rs", dsn=PG_DSN, blocking=False, table_prefix=prefix)
+            try:
+                items = storage.read_schedule(base)
+            finally:
+                storage.close()
+            with lock:
+                collected.extend(items)
+    
+        threads = [threading.Thread(target=worker) for _ in range(4)]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join(30)
+>       assert len(collected) == len(due) and set(collected) == due
+E       AssertionError: assert (0 == 100)
+E        +  where 0 = len([])
+E        +  and   100 = len({b'due-000', b'due-001', b'due-002', b'due-003', b'due-004', b'due-005', ...})
+
+/tests/test_09_concurrent_schedule.py:37: AssertionError
+_____ test_prepare_dual_live_writes_backfill_superset_and_tamper_mismatch ______
+
+    def test_prepare_dual_live_writes_backfill_superset_and_tamper_mismatch():
+        case = Case("live").copy_seed()
+        proc = run_cli(["prepare", "--sqlite", case.sqlite, "--pg-dsn", PG_DSN,
+                        "--table-prefix", case.prefix])
+        assert proc.returncode == 0
+        assert pg_scalar("select count(*) from %s_task" % case.prefix) == 0
+        assert pg_scalar("select last_value from %s_task_id_seq" % case.prefix) == 480
+        assert pg_scalar("select last_value from %s_schedule_id_seq" % case.prefix) == 120
+    
+        case.cutover("sqlite", "dual")
+        storage = case.store(name="app")
+        try:
+            storage.enqueue(b"live-task-1", priority=100)
+            storage.enqueue(b"live-task-2", priority=5)
+            storage.add_to_schedule(b"live-sched-1", now())
+            storage.add_to_schedule(b"live-sched-2", now())
+            storage.put_data(b"live:kv:1", b"one")
+            storage.put_data(b"live:kv:2", b"two")
+            assert storage.incr(b"task-rate", 1) == 38
+        finally:
+            storage.close()
+        # dual writes before backfill already landed live rows with ids after the seed
+        assert [r["id"] for r in pg_rows(case.prefix, "task")] == [481, 482]
+        assert [r["id"] for r in pg_rows(case.prefix, "schedule")] == [121, 122]
+        assert pg_scalar("select value from %s_counter where queue='app' and key='task-rate'" % case.prefix) == 38
+    
+>       case.backfill()  # copies the 480/120/200/4 historical rows while live rows already exist
+
+/tests/test_13_backfill_mismatch.py:30: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+/tests/conftest.py:91: in backfill
+    return run_cli(args, check=False) if expect not in (0,) else run_cli(args)
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+args = ['backfill', '--sqlite', '/tmp/huey_mig_tests/live06b61907.sqlite', '--pg-dsn', 'postgresql://memberhub@db:5432/memberhub', '--table-prefix', ...]
+env = None, check = True, timeout = 180
+
+    def run_cli(args: list[str], env: dict | None = None, check: bool = True, timeout: int = 180) -> subprocess.CompletedProcess:
+        proc = subprocess.run([sys.executable, "-m", "huey.migration"] + args, cwd="/app",
+                              env=env or cli_env(), capture_output=True, text=True, timeout=timeout)
+        if check and proc.returncode != 0:
+>           raise AssertionError("cli failed rc=%s: %s\nstdout=%s\nstderr=%s" % (
+                proc.returncode, args, proc.stdout[-600:], proc.stderr[-1200:]))
+E           AssertionError: cli failed rc=1: ['backfill', '--sqlite', '/tmp/huey_mig_tests/live06b61907.sqlite', '--pg-dsn', 'postgresql://memberhub@db:5432/memberhub', '--table-prefix', 'live06b61907', '--report', '/tmp/huey_mig_tests/live06b61907.report.json']
+E           stdout={"report": "/tmp/huey_mig_tests/live06b61907.report.json", "status": "mismatch", "tables": {"counter": {"count": 4, "ok": true}, "kv": {"count": 202, "ok": true}, "schedule": {"count": 122, "ok": false}, "task": {"count": 482, "ok": true}}}
+E           
+E           stderr=
+
+/tests/conftest.py:61: AssertionError
+_______ test_dual_write_with_sqlite_read_keeps_both_databases_identical ________
+
+    def test_dual_write_with_sqlite_read_keeps_both_databases_identical():
+        case = Case("d15").empty_db()
+        case.backfill()
+        case.cutover("sqlite", "dual")
+        storage = case.store(name="app")
+        try:
+            storage.enqueue(b"dual-1", priority=4)
+            storage.enqueue(b"dual-2")
+            storage.add_to_schedule(b"sched-1", now())
+            storage.put_data(b"res-1", b"val-1", is_result=True)
+            assert storage.incr(b"cnt", 3) == 3
+            assert storage.put_if_empty(b"lock-1", b"owner") is True
+            assert storage.put_if_empty(b"lock-1", b"other") is False
+            assert storage.peek_data(b"res-1") == b"val-1"
+            assert storage.pop_data(b"res-1") == b"val-1"
+            assert storage.dequeue() == b"dual-1"
+            assert storage.enqueued_items() == [b"dual-2"]
+>           assert_parity(case.sqlite, case.prefix)
+
+/tests/test_15_dual_sqlite_read.py:21: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+sqlite_path = '/tmp/huey_mig_tests/d15e317f807.sqlite', prefix = 'd15e317f807'
+tables = ('task', 'schedule', 'kv', 'counter')
+
+    def assert_parity(sqlite_path: str, prefix: str, tables=TABLES) -> None:
+        for table in tables:
+            src, tgt = sqlite_rows(sqlite_path, table), pg_rows(prefix, table)
+>           assert src == tgt, "row mismatch in %s" % table
+E           AssertionError: row mismatch in schedule
+E           assert [{'data': '73...1798459200.0}] == [{'data': '73...1798462800.0}]
+E             
+E             At index 0 diff: {'id': 1, 'queue': 'app', 'data': '73636865642d31', 'timestamp': 1798459200.0} != {'id': 1, 'queue': 'app', 'data': '73636865642d31', 'timestamp': 1798462800.0}
+E             Use -v to get more diff
+
+/tests/conftest.py:168: AssertionError
+_________ test_dual_write_with_postgres_read_serves_and_mirrors_values _________
+
+    def test_dual_write_with_postgres_read_serves_and_mirrors_values():
+        case = Case("d16").empty_db()
+        case.backfill()
+        case.cutover("postgres", "dual")
+        storage = case.store(name="app")
+        try:
+            storage.enqueue(b"pg-read-1", priority=2)
+            storage.add_to_schedule(b"sched-pg", now())
+            assert storage.put_if_empty(b"k", b"v1") is True
+            assert storage.incr(b"hits", 2) == 2
+            assert storage.peek_data(b"k") == b"v1"
+            # the value is visible in the postgres table that reads are served from
+            assert pg_scalar("select convert_from(value, 'UTF8') from %s_kv where queue='app' and key='k'" % case.prefix) == "v1"
+>           assert_parity(case.sqlite, case.prefix)
+
+/tests/test_16_dual_postgres_read.py:17: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+sqlite_path = '/tmp/huey_mig_tests/d162eb00dac.sqlite', prefix = 'd162eb00dac'
+tables = ('task', 'schedule', 'kv', 'counter')
+
+    def assert_parity(sqlite_path: str, prefix: str, tables=TABLES) -> None:
+        for table in tables:
+            src, tgt = sqlite_rows(sqlite_path, table), pg_rows(prefix, table)
+>           assert src == tgt, "row mismatch in %s" % table
+E           AssertionError: row mismatch in schedule
+E           assert [{'data': '73...1798459200.0}] == [{'data': '73...1798462800.0}]
+E             
+E             At index 0 diff: {'id': 1, 'queue': 'app', 'data': '73636865642d7067', 'timestamp': 1798459200.0} != {'id': 1, 'queue': 'app', 'data': '73636865642d7067', 'timestamp': 1798462800.0}
+E             Use -v to get more diff
+
+/tests/conftest.py:168: AssertionError
+________ test_rollback_to_sqlite_preserves_every_row_written_while_dual ________
+
+    def test_rollback_to_sqlite_preserves_every_row_written_while_dual():
+        case = Case("r17").empty_db()
+        case.backfill()
+        case.cutover("postgres", "dual")
+        try:
+            storage = case.store(name="app")
+            try:
+                storage.enqueue(b"a", priority=0)
+                storage.enqueue(b"b", priority=5)
+                storage.enqueue(b"c", priority=0)
+                storage.add_to_schedule(b"s2", now() - __import__("datetime").timedelta(seconds=2))
+                storage.add_to_schedule(b"s1", now() - __import__("datetime").timedelta(seconds=1))
+                storage.put_data(b"k", b"v", is_result=True)
+                storage.incr(b"cnt", 3)
+            finally:
+                storage.close()
+>           assert_parity(case.sqlite, case.prefix)
+
+/tests/test_17_rollback.py:22: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+sqlite_path = '/tmp/huey_mig_tests/r171cf9f6ba.sqlite', prefix = 'r171cf9f6ba'
+tables = ('task', 'schedule', 'kv', 'counter')
+
+    def assert_parity(sqlite_path: str, prefix: str, tables=TABLES) -> None:
+        for table in tables:
+            src, tgt = sqlite_rows(sqlite_path, table), pg_rows(prefix, table)
+>           assert src == tgt, "row mismatch in %s" % table
+E           AssertionError: row mismatch in schedule
+E           assert [{'data': '73...1798459199.0}] == [{'data': '73...1798462799.0}]
+E             
+E             At index 0 diff: {'id': 1, 'queue': 'app', 'data': '7332', 'timestamp': 1798459198.0} != {'id': 1, 'queue': 'app', 'data': '7332', 'timestamp': 1798462798.0}
+E             Use -v to get more diff
+
+/tests/conftest.py:168: AssertionError
+____________ test_backfill_is_safe_while_dual_writes_are_in_flight _____________
+
+    def test_backfill_is_safe_while_dual_writes_are_in_flight():
+        case = Case("onc").copy_seed()
+        proc = run_cli(["prepare", "--sqlite", case.sqlite, "--pg-dsn", PG_DSN,
+                        "--table-prefix", case.prefix])
+        assert proc.returncode == 0
+        case.cutover("sqlite", "dual")
+    
+        errors = []
+        started = threading.Event()
+    
+        def writer():
+            from huey.migration import open_storage
+            st = open_storage(name="app", sqlite_path=case.sqlite, pg_dsn=PG_DSN,
+                              state_path=case.state, table_prefix=case.prefix)
+            started.set()
+            try:
+                for i in range(120):
+                    try:
+                        st.enqueue(("live-%04d" % i).encode(), priority=i % 3)
+                        st.add_to_schedule(("ls-%04d" % i).encode(), now())
+                        st.put_data(("lk-%04d" % i).encode(), ("lv-%04d" % i).encode())
+                        st.incr(b"live-counter", 1)
+                    except Exception as exc:  # noqa: BLE001
+                        errors.append(repr(exc))
+                        break
+            finally:
+                st.close()
+    
+        thread = threading.Thread(target=writer)
+        thread.start()
+        started.wait(5)
+        bf = subprocess.run([sys.executable, "-m", "huey.migration", "backfill", "--sqlite", case.sqlite,
+                             "--pg-dsn", PG_DSN, "--table-prefix", case.prefix, "--report", case.report],
+                            cwd="/app", env=cli_env(), capture_output=True, text=True, timeout=120)
+        thread.join(60)
+        assert not thread.is_alive()
+        assert not errors, errors
+>       assert bf.returncode == 0, bf.stderr[-800:]
+E       AssertionError: 
+E       assert 1 == 0
+E        +  where 1 = CompletedProcess(args=['/usr/local/bin/python', '-m', 'huey.migration', 'backfill', '--sqlite', '/tmp/huey_mig_tests/o..."count": 317, "ok": true}, "schedule": {"count": 237, "ok": false}, "task": {"count": 597, "ok": true}}}\n', stderr='').returncode
+
+/tests/test_23_online_backfill_concurrent.py:45: AssertionError
+==================================== PASSES ====================================
+=========================== short test summary info ============================
+PASSED ../tests/test_01_exports_and_schema.py::test_postgres_huey_exports_schema_and_basic_task_roundtrip
+PASSED ../tests/test_02_priority_fifo.py::test_priority_queue_ordering_and_items_limit
+PASSED ../tests/test_04_kv_results.py::test_kv_results_put_peek_pop_and_put_if_empty
+PASSED ../tests/test_05_counters_flush.py::test_counters_are_atomic_per_queue_and_flush_methods_work
+PASSED ../tests/test_06_blocking_notify.py::test_blocking_dequeue_wakes_on_enqueue_and_times_out
+PASSED ../tests/test_07_concurrent_dequeue_threads.py::test_concurrent_dequeue_threads_deliver_each_task_exactly_once
+PASSED ../tests/test_08_concurrent_dequeue_processes.py::test_concurrent_dequeue_processes_deliver_each_task_exactly_once
+PASSED ../tests/test_10_open_storage_default.py::test_open_storage_defaults_to_sqlite_without_touching_postgres
+PASSED ../tests/test_11_backfill_report.py::test_backfill_report_rows_and_sequences
+PASSED ../tests/test_12_backfill_idempotent.py::test_backfill_rerun_is_a_noop_with_identical_report
+PASSED ../tests/test_14_cutover_state.py::test_cutover_state_machine_validation_and_status
+PASSED ../tests/test_18_huey_tasks_dual.py::test_real_huey_tasks_and_results_roundtrip_in_both_dual_modes
+PASSED ../tests/test_19_live_traffic.py::test_cutover_sequence_with_tasks_enqueued_and_executed_between_steps
+PASSED ../tests/test_20_postgres_only_freeze.py::test_full_cutover_freezes_sqlite_and_serves_everything_from_postgres
+PASSED ../tests/test_21_pg_consumers.py::test_postgres_only_parallel_task_execution_is_exactly_once
+PASSED ../tests/test_22_bulk_perf.py::test_bulk_backfill_and_large_queue_throughput
+PASSED ../tests/test_24_prefix_isolation.py::test_table_prefix_sanitizing_and_queue_isolation
+FAILED ../tests/test_03_schedule.py::test_schedule_add_list_read_and_flush - ...
+FAILED ../tests/test_09_concurrent_schedule.py::test_concurrent_read_schedule_returns_due_tasks_exactly_once
+FAILED ../tests/test_13_backfill_mismatch.py::test_prepare_dual_live_writes_backfill_superset_and_tamper_mismatch
+FAILED ../tests/test_15_dual_sqlite_read.py::test_dual_write_with_sqlite_read_keeps_both_databases_identical
+FAILED ../tests/test_16_dual_postgres_read.py::test_dual_write_with_postgres_read_serves_and_mirrors_values
+FAILED ../tests/test_17_rollback.py::test_rollback_to_sqlite_preserves_every_row_written_while_dual
+FAILED ../tests/test_23_online_backfill_concurrent.py::test_backfill_is_safe_while_dual_writes_are_in_flight
+7 failed, 17 passed in 345.77s (0:05:45)
+REWARD=0
+ Container huey8241-mut-m4_schedule_time_shift-verifier-run-2675e102566f Creating 
+ Container huey8241-mut-m4_schedule_time_shift-verifier-run-2675e102566f Created 
+verifier_exit=1 reward=0
+E           AssertionError: cli failed rc=1: ['backfill', '--sqlite', '/tmp/huey_mig_tests/live06b61907.sqlite', '--pg-dsn', 'postgresql://memberhub@db:5432/memberhub', '--table-prefix', 'live06b61907', '--report', '/tmp/huey_mig_tests/live06b61907.report.json']
+        errors = []
+                        errors.append(repr(exc))
+        assert not errors, errors
+7 failed, 17 passed in 345.77s (0:05:45)
+REWARD=0
+{"name": "mut-m4_schedule_time_shift", "mode": "mutant", "mutant": "m4_schedule_time_shift", "verifier_exit": 1, "reward": "0", "elapsed_sec": 397.6, "app_dir": "E:\\AI\u63a5\u5355\\Clawhunt-6\\delivery\\work\\8241\\runs\\mut-m4_schedule_time_shift\\app"}

@@ -1,0 +1,9 @@
+{
+  "name": "mut-m9_read_always_sqlite",
+  "mode": "mutant",
+  "mutant": "m9_read_always_sqlite",
+  "verifier_exit": 1,
+  "reward": "0",
+  "elapsed_sec": 388.5,
+  "app_dir": "E:\\AI\u63a5\u5355\\Clawhunt-6\\delivery\\work\\8241\\runs\\mut-m9_read_always_sqlite\\app"
+}

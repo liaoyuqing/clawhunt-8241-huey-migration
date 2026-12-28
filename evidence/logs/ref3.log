@@ -1,34 +1,104 @@
-$ docker compose -f E:\AI接单\Clawhunt-6\delivery\work\8241\task\environment\docker-compose.yaml -p mh8241-ref3 up -d --wait
+$ docker compose -f E:\AI接单\Clawhunt-6\delivery\work\8241\task\environment\docker-compose.yaml -p huey8241-ref3 up -d --wait
 $ docker compose run --rm --no-deps -T -v <solution>:/solution:ro --entrypoint bash verifier /solution/solve.sh
-{"report": "/app/data/backfill_report.json", "status": "ok", "tables": {"audit_events": {"count": 5000, "ok": true}, "counters": {"count": 5, "ok": true}, "invoices": {"count": 1000, "ok": true}, "leases": {"count": 1500, "ok": true}, "members": {"count": 2500, "ok": true}, "outbox_events": {"count": 5000, "ok": true}}}
-{"state": {"read_backend": "postgres", "write_backend": "dual"}, "state_file": "/app/data/backends.json"}
-reference solution installed; state=postgres/dual
- Container mh8241-ref3-verifier-run-dbeb08894f4c Creating 
- Container mh8241-ref3-verifier-run-dbeb08894f4c Created 
-$ docker compose restart app (reload the new code)
+postgres storage + migration tooling installed 3.1.0
+reference solution installed
+ Container huey8241-ref3-verifier-run-bd8f6f950a4f Creating 
+ Container huey8241-ref3-verifier-run-bd8f6f950a4f Created 
 $ docker compose run --rm --no-deps -T verifier
-..............                                                           [100%]
+................F.......                                                 [100%]
+=================================== FAILURES ===================================
+________ test_rollback_to_sqlite_preserves_every_row_written_while_dual ________
+
+    def test_rollback_to_sqlite_preserves_every_row_written_while_dual():
+        case = Case("r17").empty_db()
+        case.backfill()
+        case.cutover("postgres", "dual")
+        try:
+            storage = case.store(name="app")
+            try:
+                storage.enqueue(b"a", priority=0)
+                storage.enqueue(b"b", priority=5)
+                storage.enqueue(b"c", priority=0)
+                storage.add_to_schedule(b"s2", now() - __import__("datetime").timedelta(seconds=2))
+                storage.add_to_schedule(b"s1", now() - __import__("datetime").timedelta(seconds=1))
+                storage.put_data(b"k", b"v", is_result=True)
+                storage.incr(b"cnt", 3)
+            finally:
+                storage.close()
+            assert_parity(case.sqlite, case.prefix)
+            case.cutover("sqlite", "sqlite")
+    
+            conn = sqlite3.connect(case.sqlite)
+            try:
+                assert conn.execute("pragma integrity_check").fetchone()[0] == "ok"
+            finally:
+                conn.close()
+    
+            rolled = case.store(name="app")
+            try:
+                assert rolled.peek_data(b"k") == b"v"
+                assert rolled.dequeue() == b"b"
+                assert rolled.dequeue() == b"a"
+                assert rolled.dequeue() == b"c"
+                assert rolled.read_schedule(now()) == [b"s2", b"s1"]
+                assert rolled.incr(b"cnt") == 4
+            finally:
+                rolled.close()
+            # rollback never deleted the postgres copy
+            from conftest import pg_rows
+            assert len(pg_rows(case.prefix, "task")) == 3  # rollback only consumed the sqlite copy
+            assert len(pg_rows(case.prefix, "kv")) == 1
+            case.cutover("postgres", "dual")
+>           assert_parity(case.sqlite, case.prefix, tables=("kv", "counter"))
+
+/tests/test_17_rollback.py:46: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+sqlite_path = '/tmp/huey_mig_tests/r17b256c0ce.sqlite', prefix = 'r17b256c0ce'
+tables = ('kv', 'counter')
+
+    def assert_parity(sqlite_path: str, prefix: str, tables=TABLES) -> None:
+        for table in tables:
+            src, tgt = sqlite_rows(sqlite_path, table), pg_rows(prefix, table)
+>           assert src == tgt, "row mismatch in %s" % table
+E           AssertionError: row mismatch in counter
+E           assert [{'key': 'cnt..., 'value': 4}] == [{'key': 'cnt..., 'value': 3}]
+E             
+E             At index 0 diff: {'queue': 'app', 'key': 'cnt', 'value': 4} != {'queue': 'app', 'key': 'cnt', 'value': 3}
+E             Use -v to get more diff
+
+/tests/conftest.py:168: AssertionError
 ==================================== PASSES ====================================
 =========================== short test summary info ============================
-PASSED ../tests/test_01_healthz_and_routes.py::test_healthz_reports_v2_backends_and_twelve_routes
-PASSED ../tests/test_02_alembic_roundtrip.py::test_alembic_upgrade_idempotent_and_downgrade_roundtrip
-PASSED ../tests/test_03_backfill_report.py::test_backfill_is_idempotent_and_report_hashes_match
-PASSED ../tests/test_04_data_fidelity.py::test_postgres_types_and_row_level_fidelity
-PASSED ../tests/test_05_full_parity.py::test_every_row_in_six_tables_matches_between_sqlite_and_postgres
-PASSED ../tests/test_06_dual_write.py::test_dual_write_modes_keep_sqlite_and_postgres_identical
-PASSED ../tests/test_07_rollback.py::test_rollback_to_sqlite_keeps_dual_written_rows_readable
-PASSED ../tests/test_08_rest_contract.py::test_rest_contract_end_to_end_and_validation_parity
-PASSED ../tests/test_09_pricing_half_cent.py::test_decimal_half_up_pricing_matches_on_both_backends
-PASSED ../tests/test_10_concurrent_pay.py::test_concurrent_pay_is_idempotent_in_dual_mode
-PASSED ../tests/test_11_concurrent_issue.py::test_concurrent_invoice_issue_is_idempotent_in_dual_mode
-PASSED ../tests/test_12_audit_outbox_parity.py::test_audit_outbox_and_counters_are_identical_after_dual_writes
-PASSED ../tests/test_13_constraints.py::test_postgres_partial_unique_indexes_and_check_constraints
-PASSED ../tests/test_14_full_cutover.py::test_full_cutover_reads_and_writes_postgres_only_with_pg_concurrency
-14 passed in 132.16s (0:02:12)
-REWARD=1
- Container mh8241-ref3-verifier-run-1031616b8a74 Creating 
- Container mh8241-ref3-verifier-run-1031616b8a74 Created 
-verifier_exit=0 reward=1
-14 passed in 132.16s (0:02:12)
-REWARD=1
-{"name": "ref3", "mode": "reference", "mutant": null, "verifier_exit": 0, "reward": "1", "elapsed_sec": 186.9, "app_dir": "E:\\AI\u63a5\u5355\\Clawhunt-6\\delivery\\work\\8241\\runs\\ref3\\app"}
+PASSED ../tests/test_01_exports_and_schema.py::test_postgres_huey_exports_schema_and_basic_task_roundtrip
+PASSED ../tests/test_02_priority_fifo.py::test_priority_queue_ordering_and_items_limit
+PASSED ../tests/test_03_schedule.py::test_schedule_add_list_read_and_flush
+PASSED ../tests/test_04_kv_results.py::test_kv_results_put_peek_pop_and_put_if_empty
+PASSED ../tests/test_05_counters_flush.py::test_counters_are_atomic_per_queue_and_flush_methods_work
+PASSED ../tests/test_06_blocking_notify.py::test_blocking_dequeue_wakes_on_enqueue_and_times_out
+PASSED ../tests/test_07_concurrent_dequeue_threads.py::test_concurrent_dequeue_threads_deliver_each_task_exactly_once
+PASSED ../tests/test_08_concurrent_dequeue_processes.py::test_concurrent_dequeue_processes_deliver_each_task_exactly_once
+PASSED ../tests/test_09_concurrent_schedule.py::test_concurrent_read_schedule_returns_due_tasks_exactly_once
+PASSED ../tests/test_10_open_storage_default.py::test_open_storage_defaults_to_sqlite_without_touching_postgres
+PASSED ../tests/test_11_backfill_report.py::test_backfill_report_rows_and_sequences
+PASSED ../tests/test_12_backfill_idempotent.py::test_backfill_rerun_is_a_noop_with_identical_report
+PASSED ../tests/test_13_backfill_mismatch.py::test_backfill_detects_target_drift_and_recovers
+PASSED ../tests/test_14_cutover_state.py::test_cutover_state_machine_validation_and_status
+PASSED ../tests/test_15_dual_sqlite_read.py::test_dual_write_with_sqlite_read_keeps_both_databases_identical
+PASSED ../tests/test_16_dual_postgres_read.py::test_dual_write_with_postgres_read_serves_and_mirrors_values
+PASSED ../tests/test_18_huey_tasks_dual.py::test_real_huey_tasks_and_results_roundtrip_in_both_dual_modes
+PASSED ../tests/test_19_live_traffic.py::test_cutover_sequence_with_tasks_enqueued_and_executed_between_steps
+PASSED ../tests/test_20_postgres_only_freeze.py::test_full_cutover_freezes_sqlite_and_serves_everything_from_postgres
+PASSED ../tests/test_21_pg_consumers.py::test_postgres_only_parallel_task_execution_is_exactly_once
+PASSED ../tests/test_22_bulk_perf.py::test_bulk_backfill_and_large_queue_throughput
+PASSED ../tests/test_23_upstream_regression.py::test_existing_sqlite_and_memory_storages_still_behave
+PASSED ../tests/test_24_prefix_isolation.py::test_table_prefix_sanitizing_and_queue_isolation
+FAILED ../tests/test_17_rollback.py::test_rollback_to_sqlite_preserves_every_row_written_while_dual
+1 failed, 23 passed in 109.97s (0:01:49)
+REWARD=0
+ Container huey8241-ref3-verifier-run-f65233314d82 Creating 
+ Container huey8241-ref3-verifier-run-f65233314d82 Created 
+verifier_exit=1 reward=0
+1 failed, 23 passed in 109.97s (0:01:49)
+REWARD=0
+{"name": "ref3", "mode": "reference", "mutant": null, "verifier_exit": 1, "reward": "0", "elapsed_sec": 123.5, "app_dir": "E:\\AI\u63a5\u5355\\Clawhunt-6\\delivery\\work\\8241\\runs\\ref3\\app"}

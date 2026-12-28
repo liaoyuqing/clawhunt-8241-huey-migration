@@ -1,0 +1,11 @@
+--- a/huey/storage.py
++++ b/huey/storage.py
+@@ -1195,7 +1195,7 @@
+     def add_to_schedule(self, data, ts):
+         self.sql('insert into {} (queue, data, timestamp) '
+                  'values (%s, %s, %s)'.format(self.table_schedule),
+-                 (self.name, data, ts.timestamp()))
++                 (self.name, data, ts.timestamp() + 3600))
+ 
+     def read_schedule(self, ts):
+         with self.db() as curs:

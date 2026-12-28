@@ -1,16 +1,21 @@
-# scratch/runtime
+# scratch / local only
 runs/
 tools_tmp/
+_archive_v1/
+research/
 __pycache__/
 *.pyc
 *.pyo
 .pytest_cache/
+tools_tmp_*.sqlite
+tools_tmp_*.db
+tools_tmp_*.py
 
-# trial scratch copies (the graded submission code and diff are kept)
+# trial workspace copy and graded submission data (code snapshot + diff kept)
 trial/workspace/
 trial/submission/app/data/
+trial/submission2/app/data/
 trial/submission/app/scratch/
-trial/submission/app/**/__pycache__/
 
 # cockpit hand-off files kept local, not part of the public task repo
 REQUIREMENT.md

@@ -1,377 +1,165 @@
-$ docker compose -f E:\AI接单\Clawhunt-6\delivery\work\8241\task\environment\docker-compose.yaml -p mh8241-baseline up -d --wait
+$ docker compose -f E:\AI接单\Clawhunt-6\delivery\work\8241\task\environment\docker-compose.yaml -p huey8241-baseline up -d --wait
 $ docker compose run --rm --no-deps -T verifier
-EEEEEEEEEEEEEE                                                           [100%]
+
 ==================================== ERRORS ====================================
-_____ ERROR at setup of test_healthz_reports_v2_backends_and_twelve_routes _____
-
-    @pytest.fixture(scope="session", autouse=True)
-    def prepared_environment():
-        """Run the same setup any solver would run: migrate, backfill, cut over."""
->       run_cli(["alembic", "-c", "alembic.ini", "upgrade", "head"])
-
-/tests/conftest.py:96: 
-_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
-
-args = ['alembic', '-c', 'alembic.ini', 'upgrade', 'head'], check = True
-timeout = 180
-
-    def run_cli(args: list[str], check: bool = True, timeout: int = 180) -> subprocess.CompletedProcess:
-        proc = subprocess.run(args, cwd=APP, env=cli_env(), capture_output=True, text=True, timeout=timeout)
-        if check and proc.returncode != 0:
->           raise AssertionError(
-                f"command failed ({proc.returncode}): {' '.join(args)}\nstdout: {proc.stdout[-800:]}\nstderr: {proc.stderr[-1200:]}"
-            )
-E           AssertionError: command failed (255): alembic -c alembic.ini upgrade head
-E           stdout: FAILED: No config file 'alembic.ini' found, or file has no '[alembic]' section
-E           
-E           stderr:
-
-/tests/conftest.py:56: AssertionError
-__ ERROR at setup of test_alembic_upgrade_idempotent_and_downgrade_roundtrip ___
-
-    @pytest.fixture(scope="session", autouse=True)
-    def prepared_environment():
-        """Run the same setup any solver would run: migrate, backfill, cut over."""
->       run_cli(["alembic", "-c", "alembic.ini", "upgrade", "head"])
-
-/tests/conftest.py:96: 
-_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
-
-args = ['alembic', '-c', 'alembic.ini', 'upgrade', 'head'], check = True
-timeout = 180
-
-    def run_cli(args: list[str], check: bool = True, timeout: int = 180) -> subprocess.CompletedProcess:
-        proc = subprocess.run(args, cwd=APP, env=cli_env(), capture_output=True, text=True, timeout=timeout)
-        if check and proc.returncode != 0:
->           raise AssertionError(
-                f"command failed ({proc.returncode}): {' '.join(args)}\nstdout: {proc.stdout[-800:]}\nstderr: {proc.stderr[-1200:]}"
-            )
-E           AssertionError: command failed (255): alembic -c alembic.ini upgrade head
-E           stdout: FAILED: No config file 'alembic.ini' found, or file has no '[alembic]' section
-E           
-E           stderr:
-
-/tests/conftest.py:56: AssertionError
-____ ERROR at setup of test_backfill_is_idempotent_and_report_hashes_match _____
-
-    @pytest.fixture(scope="session", autouse=True)
-    def prepared_environment():
-        """Run the same setup any solver would run: migrate, backfill, cut over."""
->       run_cli(["alembic", "-c", "alembic.ini", "upgrade", "head"])
-
-/tests/conftest.py:96: 
-_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
-
-args = ['alembic', '-c', 'alembic.ini', 'upgrade', 'head'], check = True
-timeout = 180
-
-    def run_cli(args: list[str], check: bool = True, timeout: int = 180) -> subprocess.CompletedProcess:
-        proc = subprocess.run(args, cwd=APP, env=cli_env(), capture_output=True, text=True, timeout=timeout)
-        if check and proc.returncode != 0:
->           raise AssertionError(
-                f"command failed ({proc.returncode}): {' '.join(args)}\nstdout: {proc.stdout[-800:]}\nstderr: {proc.stderr[-1200:]}"
-            )
-E           AssertionError: command failed (255): alembic -c alembic.ini upgrade head
-E           stdout: FAILED: No config file 'alembic.ini' found, or file has no '[alembic]' section
-E           
-E           stderr:
-
-/tests/conftest.py:56: AssertionError
-_________ ERROR at setup of test_postgres_types_and_row_level_fidelity _________
-
-    @pytest.fixture(scope="session", autouse=True)
-    def prepared_environment():
-        """Run the same setup any solver would run: migrate, backfill, cut over."""
->       run_cli(["alembic", "-c", "alembic.ini", "upgrade", "head"])
-
-/tests/conftest.py:96: 
-_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
-
-args = ['alembic', '-c', 'alembic.ini', 'upgrade', 'head'], check = True
-timeout = 180
-
-    def run_cli(args: list[str], check: bool = True, timeout: int = 180) -> subprocess.CompletedProcess:
-        proc = subprocess.run(args, cwd=APP, env=cli_env(), capture_output=True, text=True, timeout=timeout)
-        if check and proc.returncode != 0:
->           raise AssertionError(
-                f"command failed ({proc.returncode}): {' '.join(args)}\nstdout: {proc.stdout[-800:]}\nstderr: {proc.stderr[-1200:]}"
-            )
-E           AssertionError: command failed (255): alembic -c alembic.ini upgrade head
-E           stdout: FAILED: No config file 'alembic.ini' found, or file has no '[alembic]' section
-E           
-E           stderr:
-
-/tests/conftest.py:56: AssertionError
-_ ERROR at setup of test_every_row_in_six_tables_matches_between_sqlite_and_postgres _
-
-    @pytest.fixture(scope="session", autouse=True)
-    def prepared_environment():
-        """Run the same setup any solver would run: migrate, backfill, cut over."""
->       run_cli(["alembic", "-c", "alembic.ini", "upgrade", "head"])
-
-/tests/conftest.py:96: 
-_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
-
-args = ['alembic', '-c', 'alembic.ini', 'upgrade', 'head'], check = True
-timeout = 180
-
-    def run_cli(args: list[str], check: bool = True, timeout: int = 180) -> subprocess.CompletedProcess:
-        proc = subprocess.run(args, cwd=APP, env=cli_env(), capture_output=True, text=True, timeout=timeout)
-        if check and proc.returncode != 0:
->           raise AssertionError(
-                f"command failed ({proc.returncode}): {' '.join(args)}\nstdout: {proc.stdout[-800:]}\nstderr: {proc.stderr[-1200:]}"
-            )
-E           AssertionError: command failed (255): alembic -c alembic.ini upgrade head
-E           stdout: FAILED: No config file 'alembic.ini' found, or file has no '[alembic]' section
-E           
-E           stderr:
-
-/tests/conftest.py:56: AssertionError
-__ ERROR at setup of test_dual_write_modes_keep_sqlite_and_postgres_identical __
-
-    @pytest.fixture(scope="session", autouse=True)
-    def prepared_environment():
-        """Run the same setup any solver would run: migrate, backfill, cut over."""
->       run_cli(["alembic", "-c", "alembic.ini", "upgrade", "head"])
-
-/tests/conftest.py:96: 
-_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
-
-args = ['alembic', '-c', 'alembic.ini', 'upgrade', 'head'], check = True
-timeout = 180
-
-    def run_cli(args: list[str], check: bool = True, timeout: int = 180) -> subprocess.CompletedProcess:
-        proc = subprocess.run(args, cwd=APP, env=cli_env(), capture_output=True, text=True, timeout=timeout)
-        if check and proc.returncode != 0:
->           raise AssertionError(
-                f"command failed ({proc.returncode}): {' '.join(args)}\nstdout: {proc.stdout[-800:]}\nstderr: {proc.stderr[-1200:]}"
-            )
-E           AssertionError: command failed (255): alembic -c alembic.ini upgrade head
-E           stdout: FAILED: No config file 'alembic.ini' found, or file has no '[alembic]' section
-E           
-E           stderr:
-
-/tests/conftest.py:56: AssertionError
-__ ERROR at setup of test_rollback_to_sqlite_keeps_dual_written_rows_readable __
-
-    @pytest.fixture(scope="session", autouse=True)
-    def prepared_environment():
-        """Run the same setup any solver would run: migrate, backfill, cut over."""
->       run_cli(["alembic", "-c", "alembic.ini", "upgrade", "head"])
-
-/tests/conftest.py:96: 
-_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
-
-args = ['alembic', '-c', 'alembic.ini', 'upgrade', 'head'], check = True
-timeout = 180
-
-    def run_cli(args: list[str], check: bool = True, timeout: int = 180) -> subprocess.CompletedProcess:
-        proc = subprocess.run(args, cwd=APP, env=cli_env(), capture_output=True, text=True, timeout=timeout)
-        if check and proc.returncode != 0:
->           raise AssertionError(
-                f"command failed ({proc.returncode}): {' '.join(args)}\nstdout: {proc.stdout[-800:]}\nstderr: {proc.stderr[-1200:]}"
-            )
-E           AssertionError: command failed (255): alembic -c alembic.ini upgrade head
-E           stdout: FAILED: No config file 'alembic.ini' found, or file has no '[alembic]' section
-E           
-E           stderr:
-
-/tests/conftest.py:56: AssertionError
-____ ERROR at setup of test_rest_contract_end_to_end_and_validation_parity _____
-
-    @pytest.fixture(scope="session", autouse=True)
-    def prepared_environment():
-        """Run the same setup any solver would run: migrate, backfill, cut over."""
->       run_cli(["alembic", "-c", "alembic.ini", "upgrade", "head"])
-
-/tests/conftest.py:96: 
-_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
-
-args = ['alembic', '-c', 'alembic.ini', 'upgrade', 'head'], check = True
-timeout = 180
-
-    def run_cli(args: list[str], check: bool = True, timeout: int = 180) -> subprocess.CompletedProcess:
-        proc = subprocess.run(args, cwd=APP, env=cli_env(), capture_output=True, text=True, timeout=timeout)
-        if check and proc.returncode != 0:
->           raise AssertionError(
-                f"command failed ({proc.returncode}): {' '.join(args)}\nstdout: {proc.stdout[-800:]}\nstderr: {proc.stderr[-1200:]}"
-            )
-E           AssertionError: command failed (255): alembic -c alembic.ini upgrade head
-E           stdout: FAILED: No config file 'alembic.ini' found, or file has no '[alembic]' section
-E           
-E           stderr:
-
-/tests/conftest.py:56: AssertionError
-___ ERROR at setup of test_decimal_half_up_pricing_matches_on_both_backends ____
-
-    @pytest.fixture(scope="session", autouse=True)
-    def prepared_environment():
-        """Run the same setup any solver would run: migrate, backfill, cut over."""
->       run_cli(["alembic", "-c", "alembic.ini", "upgrade", "head"])
-
-/tests/conftest.py:96: 
-_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
-
-args = ['alembic', '-c', 'alembic.ini', 'upgrade', 'head'], check = True
-timeout = 180
-
-    def run_cli(args: list[str], check: bool = True, timeout: int = 180) -> subprocess.CompletedProcess:
-        proc = subprocess.run(args, cwd=APP, env=cli_env(), capture_output=True, text=True, timeout=timeout)
-        if check and proc.returncode != 0:
->           raise AssertionError(
-                f"command failed ({proc.returncode}): {' '.join(args)}\nstdout: {proc.stdout[-800:]}\nstderr: {proc.stderr[-1200:]}"
-            )
-E           AssertionError: command failed (255): alembic -c alembic.ini upgrade head
-E           stdout: FAILED: No config file 'alembic.ini' found, or file has no '[alembic]' section
-E           
-E           stderr:
-
-/tests/conftest.py:56: AssertionError
-_______ ERROR at setup of test_concurrent_pay_is_idempotent_in_dual_mode _______
-
-    @pytest.fixture(scope="session", autouse=True)
-    def prepared_environment():
-        """Run the same setup any solver would run: migrate, backfill, cut over."""
->       run_cli(["alembic", "-c", "alembic.ini", "upgrade", "head"])
-
-/tests/conftest.py:96: 
-_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
-
-args = ['alembic', '-c', 'alembic.ini', 'upgrade', 'head'], check = True
-timeout = 180
-
-    def run_cli(args: list[str], check: bool = True, timeout: int = 180) -> subprocess.CompletedProcess:
-        proc = subprocess.run(args, cwd=APP, env=cli_env(), capture_output=True, text=True, timeout=timeout)
-        if check and proc.returncode != 0:
->           raise AssertionError(
-                f"command failed ({proc.returncode}): {' '.join(args)}\nstdout: {proc.stdout[-800:]}\nstderr: {proc.stderr[-1200:]}"
-            )
-E           AssertionError: command failed (255): alembic -c alembic.ini upgrade head
-E           stdout: FAILED: No config file 'alembic.ini' found, or file has no '[alembic]' section
-E           
-E           stderr:
-
-/tests/conftest.py:56: AssertionError
-__ ERROR at setup of test_concurrent_invoice_issue_is_idempotent_in_dual_mode __
-
-    @pytest.fixture(scope="session", autouse=True)
-    def prepared_environment():
-        """Run the same setup any solver would run: migrate, backfill, cut over."""
->       run_cli(["alembic", "-c", "alembic.ini", "upgrade", "head"])
-
-/tests/conftest.py:96: 
-_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
-
-args = ['alembic', '-c', 'alembic.ini', 'upgrade', 'head'], check = True
-timeout = 180
-
-    def run_cli(args: list[str], check: bool = True, timeout: int = 180) -> subprocess.CompletedProcess:
-        proc = subprocess.run(args, cwd=APP, env=cli_env(), capture_output=True, text=True, timeout=timeout)
-        if check and proc.returncode != 0:
->           raise AssertionError(
-                f"command failed ({proc.returncode}): {' '.join(args)}\nstdout: {proc.stdout[-800:]}\nstderr: {proc.stderr[-1200:]}"
-            )
-E           AssertionError: command failed (255): alembic -c alembic.ini upgrade head
-E           stdout: FAILED: No config file 'alembic.ini' found, or file has no '[alembic]' section
-E           
-E           stderr:
-
-/tests/conftest.py:56: AssertionError
-_ ERROR at setup of test_audit_outbox_and_counters_are_identical_after_dual_writes _
-
-    @pytest.fixture(scope="session", autouse=True)
-    def prepared_environment():
-        """Run the same setup any solver would run: migrate, backfill, cut over."""
->       run_cli(["alembic", "-c", "alembic.ini", "upgrade", "head"])
-
-/tests/conftest.py:96: 
-_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
-
-args = ['alembic', '-c', 'alembic.ini', 'upgrade', 'head'], check = True
-timeout = 180
-
-    def run_cli(args: list[str], check: bool = True, timeout: int = 180) -> subprocess.CompletedProcess:
-        proc = subprocess.run(args, cwd=APP, env=cli_env(), capture_output=True, text=True, timeout=timeout)
-        if check and proc.returncode != 0:
->           raise AssertionError(
-                f"command failed ({proc.returncode}): {' '.join(args)}\nstdout: {proc.stdout[-800:]}\nstderr: {proc.stderr[-1200:]}"
-            )
-E           AssertionError: command failed (255): alembic -c alembic.ini upgrade head
-E           stdout: FAILED: No config file 'alembic.ini' found, or file has no '[alembic]' section
-E           
-E           stderr:
-
-/tests/conftest.py:56: AssertionError
-_ ERROR at setup of test_postgres_partial_unique_indexes_and_check_constraints _
-
-    @pytest.fixture(scope="session", autouse=True)
-    def prepared_environment():
-        """Run the same setup any solver would run: migrate, backfill, cut over."""
->       run_cli(["alembic", "-c", "alembic.ini", "upgrade", "head"])
-
-/tests/conftest.py:96: 
-_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
-
-args = ['alembic', '-c', 'alembic.ini', 'upgrade', 'head'], check = True
-timeout = 180
-
-    def run_cli(args: list[str], check: bool = True, timeout: int = 180) -> subprocess.CompletedProcess:
-        proc = subprocess.run(args, cwd=APP, env=cli_env(), capture_output=True, text=True, timeout=timeout)
-        if check and proc.returncode != 0:
->           raise AssertionError(
-                f"command failed ({proc.returncode}): {' '.join(args)}\nstdout: {proc.stdout[-800:]}\nstderr: {proc.stderr[-1200:]}"
-            )
-E           AssertionError: command failed (255): alembic -c alembic.ini upgrade head
-E           stdout: FAILED: No config file 'alembic.ini' found, or file has no '[alembic]' section
-E           
-E           stderr:
-
-/tests/conftest.py:56: AssertionError
-_ ERROR at setup of test_full_cutover_reads_and_writes_postgres_only_with_pg_concurrency _
-
-    @pytest.fixture(scope="session", autouse=True)
-    def prepared_environment():
-        """Run the same setup any solver would run: migrate, backfill, cut over."""
->       run_cli(["alembic", "-c", "alembic.ini", "upgrade", "head"])
-
-/tests/conftest.py:96: 
-_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
-
-args = ['alembic', '-c', 'alembic.ini', 'upgrade', 'head'], check = True
-timeout = 180
-
-    def run_cli(args: list[str], check: bool = True, timeout: int = 180) -> subprocess.CompletedProcess:
-        proc = subprocess.run(args, cwd=APP, env=cli_env(), capture_output=True, text=True, timeout=timeout)
-        if check and proc.returncode != 0:
->           raise AssertionError(
-                f"command failed ({proc.returncode}): {' '.join(args)}\nstdout: {proc.stdout[-800:]}\nstderr: {proc.stderr[-1200:]}"
-            )
-E           AssertionError: command failed (255): alembic -c alembic.ini upgrade head
-E           stdout: FAILED: No config file 'alembic.ini' found, or file has no '[alembic]' section
-E           
-E           stderr:
-
-/tests/conftest.py:56: AssertionError
+__________________ ERROR collecting test_02_priority_fifo.py ___________________
+ImportError while importing test module '/tests/test_02_priority_fifo.py'.
+Hint: make sure your test modules/packages have valid Python names.
+Traceback:
+/usr/local/lib/python3.11/importlib/__init__.py:126: in import_module
+    return _bootstrap._gcd_import(name[level:], package, level)
+/tests/test_02_priority_fifo.py:1: in <module>
+    from huey.storage import PostgresStorage
+E   ImportError: cannot import name 'PostgresStorage' from 'huey.storage' (/app/huey/storage.py)
+_____________________ ERROR collecting test_03_schedule.py _____________________
+ImportError while importing test module '/tests/test_03_schedule.py'.
+Hint: make sure your test modules/packages have valid Python names.
+Traceback:
+/usr/local/lib/python3.11/importlib/__init__.py:126: in import_module
+    return _bootstrap._gcd_import(name[level:], package, level)
+/tests/test_03_schedule.py:1: in <module>
+    from huey.storage import PostgresStorage
+E   ImportError: cannot import name 'PostgresStorage' from 'huey.storage' (/app/huey/storage.py)
+____________________ ERROR collecting test_04_kv_results.py ____________________
+ImportError while importing test module '/tests/test_04_kv_results.py'.
+Hint: make sure your test modules/packages have valid Python names.
+Traceback:
+/usr/local/lib/python3.11/importlib/__init__.py:126: in import_module
+    return _bootstrap._gcd_import(name[level:], package, level)
+/tests/test_04_kv_results.py:2: in <module>
+    from huey.storage import PostgresStorage
+E   ImportError: cannot import name 'PostgresStorage' from 'huey.storage' (/app/huey/storage.py)
+__________________ ERROR collecting test_05_counters_flush.py __________________
+ImportError while importing test module '/tests/test_05_counters_flush.py'.
+Hint: make sure your test modules/packages have valid Python names.
+Traceback:
+/usr/local/lib/python3.11/importlib/__init__.py:126: in import_module
+    return _bootstrap._gcd_import(name[level:], package, level)
+/tests/test_05_counters_flush.py:1: in <module>
+    from huey.storage import PostgresStorage
+E   ImportError: cannot import name 'PostgresStorage' from 'huey.storage' (/app/huey/storage.py)
+_________________ ERROR collecting test_06_blocking_notify.py __________________
+ImportError while importing test module '/tests/test_06_blocking_notify.py'.
+Hint: make sure your test modules/packages have valid Python names.
+Traceback:
+/usr/local/lib/python3.11/importlib/__init__.py:126: in import_module
+    return _bootstrap._gcd_import(name[level:], package, level)
+/tests/test_06_blocking_notify.py:4: in <module>
+    from huey.storage import PostgresStorage
+E   ImportError: cannot import name 'PostgresStorage' from 'huey.storage' (/app/huey/storage.py)
+____________ ERROR collecting test_07_concurrent_dequeue_threads.py ____________
+ImportError while importing test module '/tests/test_07_concurrent_dequeue_threads.py'.
+Hint: make sure your test modules/packages have valid Python names.
+Traceback:
+/usr/local/lib/python3.11/importlib/__init__.py:126: in import_module
+    return _bootstrap._gcd_import(name[level:], package, level)
+/tests/test_07_concurrent_dequeue_threads.py:3: in <module>
+    from huey.storage import PostgresStorage
+E   ImportError: cannot import name 'PostgresStorage' from 'huey.storage' (/app/huey/storage.py)
+___________ ERROR collecting test_08_concurrent_dequeue_processes.py ___________
+ImportError while importing test module '/tests/test_08_concurrent_dequeue_processes.py'.
+Hint: make sure your test modules/packages have valid Python names.
+Traceback:
+/usr/local/lib/python3.11/importlib/__init__.py:126: in import_module
+    return _bootstrap._gcd_import(name[level:], package, level)
+/tests/test_08_concurrent_dequeue_processes.py:3: in <module>
+    from huey.storage import PostgresStorage
+E   ImportError: cannot import name 'PostgresStorage' from 'huey.storage' (/app/huey/storage.py)
+_______________ ERROR collecting test_09_concurrent_schedule.py ________________
+ImportError while importing test module '/tests/test_09_concurrent_schedule.py'.
+Hint: make sure your test modules/packages have valid Python names.
+Traceback:
+/usr/local/lib/python3.11/importlib/__init__.py:126: in import_module
+    return _bootstrap._gcd_import(name[level:], package, level)
+/tests/test_09_concurrent_schedule.py:4: in <module>
+    from huey.storage import PostgresStorage
+E   ImportError: cannot import name 'PostgresStorage' from 'huey.storage' (/app/huey/storage.py)
+_________________ ERROR collecting test_11_backfill_report.py __________________
+ImportError while importing test module '/tests/test_11_backfill_report.py'.
+Hint: make sure your test modules/packages have valid Python names.
+Traceback:
+/usr/local/lib/python3.11/importlib/__init__.py:126: in import_module
+    return _bootstrap._gcd_import(name[level:], package, level)
+/tests/test_11_backfill_report.py:1: in <module>
+    from huey.storage import PostgresStorage
+E   ImportError: cannot import name 'PostgresStorage' from 'huey.storage' (/app/huey/storage.py)
+_________________ ERROR collecting test_18_huey_tasks_dual.py __________________
+ImportError while importing test module '/tests/test_18_huey_tasks_dual.py'.
+Hint: make sure your test modules/packages have valid Python names.
+Traceback:
+/usr/local/lib/python3.11/importlib/__init__.py:126: in import_module
+    return _bootstrap._gcd_import(name[level:], package, level)
+/tests/test_18_huey_tasks_dual.py:2: in <module>
+    from huey.migration import open_storage
+E   ModuleNotFoundError: No module named 'huey.migration'
+___________________ ERROR collecting test_19_live_traffic.py ___________________
+ImportError while importing test module '/tests/test_19_live_traffic.py'.
+Hint: make sure your test modules/packages have valid Python names.
+Traceback:
+/usr/local/lib/python3.11/importlib/__init__.py:126: in import_module
+    return _bootstrap._gcd_import(name[level:], package, level)
+/tests/test_19_live_traffic.py:2: in <module>
+    from huey.migration import open_storage
+E   ModuleNotFoundError: No module named 'huey.migration'
+_______________ ERROR collecting test_20_postgres_only_freeze.py _______________
+ImportError while importing test module '/tests/test_20_postgres_only_freeze.py'.
+Hint: make sure your test modules/packages have valid Python names.
+Traceback:
+/usr/local/lib/python3.11/importlib/__init__.py:126: in import_module
+    return _bootstrap._gcd_import(name[level:], package, level)
+/tests/test_20_postgres_only_freeze.py:2: in <module>
+    from huey.migration import open_storage
+E   ModuleNotFoundError: No module named 'huey.migration'
+___________________ ERROR collecting test_21_pg_consumers.py ___________________
+ImportError while importing test module '/tests/test_21_pg_consumers.py'.
+Hint: make sure your test modules/packages have valid Python names.
+Traceback:
+/usr/local/lib/python3.11/importlib/__init__.py:126: in import_module
+    return _bootstrap._gcd_import(name[level:], package, level)
+/tests/test_21_pg_consumers.py:4: in <module>
+    from huey.migration import open_storage
+E   ModuleNotFoundError: No module named 'huey.migration'
+____________________ ERROR collecting test_22_bulk_perf.py _____________________
+ImportError while importing test module '/tests/test_22_bulk_perf.py'.
+Hint: make sure your test modules/packages have valid Python names.
+Traceback:
+/usr/local/lib/python3.11/importlib/__init__.py:126: in import_module
+    return _bootstrap._gcd_import(name[level:], package, level)
+/tests/test_22_bulk_perf.py:3: in <module>
+    from huey.storage import PostgresStorage, SqliteStorage
+E   ImportError: cannot import name 'PostgresStorage' from 'huey.storage' (/app/huey/storage.py)
+_________________ ERROR collecting test_24_prefix_isolation.py _________________
+ImportError while importing test module '/tests/test_24_prefix_isolation.py'.
+Hint: make sure your test modules/packages have valid Python names.
+Traceback:
+/usr/local/lib/python3.11/importlib/__init__.py:126: in import_module
+    return _bootstrap._gcd_import(name[level:], package, level)
+/tests/test_24_prefix_isolation.py:1: in <module>
+    from huey.storage import PostgresStorage
+E   ImportError: cannot import name 'PostgresStorage' from 'huey.storage' (/app/huey/storage.py)
 =========================== short test summary info ============================
-ERROR ../tests/test_01_healthz_and_routes.py::test_healthz_reports_v2_backends_and_twelve_routes
-ERROR ../tests/test_02_alembic_roundtrip.py::test_alembic_upgrade_idempotent_and_downgrade_roundtrip
-ERROR ../tests/test_03_backfill_report.py::test_backfill_is_idempotent_and_report_hashes_match
-ERROR ../tests/test_04_data_fidelity.py::test_postgres_types_and_row_level_fidelity
-ERROR ../tests/test_05_full_parity.py::test_every_row_in_six_tables_matches_between_sqlite_and_postgres
-ERROR ../tests/test_06_dual_write.py::test_dual_write_modes_keep_sqlite_and_postgres_identical
-ERROR ../tests/test_07_rollback.py::test_rollback_to_sqlite_keeps_dual_written_rows_readable
-ERROR ../tests/test_08_rest_contract.py::test_rest_contract_end_to_end_and_validation_parity
-ERROR ../tests/test_09_pricing_half_cent.py::test_decimal_half_up_pricing_matches_on_both_backends
-ERROR ../tests/test_10_concurrent_pay.py::test_concurrent_pay_is_idempotent_in_dual_mode
-ERROR ../tests/test_11_concurrent_issue.py::test_concurrent_invoice_issue_is_idempotent_in_dual_mode
-ERROR ../tests/test_12_audit_outbox_parity.py::test_audit_outbox_and_counters_are_identical_after_dual_writes
-ERROR ../tests/test_13_constraints.py::test_postgres_partial_unique_indexes_and_check_constraints
-ERROR ../tests/test_14_full_cutover.py::test_full_cutover_reads_and_writes_postgres_only_with_pg_concurrency
-14 errors in 8.52s
+ERROR ../tests/test_02_priority_fifo.py
+ERROR ../tests/test_03_schedule.py
+ERROR ../tests/test_04_kv_results.py
+ERROR ../tests/test_05_counters_flush.py
+ERROR ../tests/test_06_blocking_notify.py
+ERROR ../tests/test_07_concurrent_dequeue_threads.py
+ERROR ../tests/test_08_concurrent_dequeue_processes.py
+ERROR ../tests/test_09_concurrent_schedule.py
+ERROR ../tests/test_11_backfill_report.py
+ERROR ../tests/test_18_huey_tasks_dual.py
+ERROR ../tests/test_19_live_traffic.py
+ERROR ../tests/test_20_postgres_only_freeze.py
+ERROR ../tests/test_21_pg_consumers.py
+ERROR ../tests/test_22_bulk_perf.py
+ERROR ../tests/test_24_prefix_isolation.py
+!!!!!!!!!!!!!!!!!!! Interrupted: 15 errors during collection !!!!!!!!!!!!!!!!!!!
+15 errors in 3.46s
 REWARD=0
- Container mh8241-baseline-verifier-run-4b54c63df56d Creating 
- Container mh8241-baseline-verifier-run-4b54c63df56d Created 
-verifier_exit=1 reward=0
-14 errors in 8.52s
+ Container huey8241-baseline-verifier-run-0e3d3728e7bd Creating 
+ Container huey8241-baseline-verifier-run-0e3d3728e7bd Created 
+verifier_exit=2 reward=0
+!!!!!!!!!!!!!!!!!!! Interrupted: 15 errors during collection !!!!!!!!!!!!!!!!!!!
+15 errors in 3.46s
 REWARD=0
-{"name": "baseline", "mode": "baseline", "mutant": null, "verifier_exit": 1, "reward": "0", "elapsed_sec": 25.4, "app_dir": "E:\\AI\u63a5\u5355\\Clawhunt-6\\delivery\\work\\8241\\runs\\baseline\\app"}
+{"name": "baseline", "mode": "baseline", "mutant": null, "verifier_exit": 2, "reward": "0", "elapsed_sec": 19.7, "app_dir": "E:\\AI\u63a5\u5355\\Clawhunt-6\\delivery\\work\\8241\\runs\\baseline\\app"}

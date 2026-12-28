@@ -1,0 +1,12 @@
+--- a/huey/migration.py
++++ b/huey/migration.py
+@@ -135,8 +135,7 @@
+         return self._pg
+ 
+     def _read_store(self):
+-        read = load_state(self.state_file)["read_backend"]
+-        return self._sqlite_store() if read == "sqlite" else self._pg_store()
++        return self._sqlite_store()  # mutant: state read switch ignored
+ 
+     def _write_store(self):
+         write = load_state(self.state_file)["write_backend"]

@@ -3,114 +3,64 @@
   "nodes": [
     {
       "id": "M0",
-      "title": "Baseline frozen and deterministic seed",
+      "title": "Real upstream Huey 3.0.3 baseline (MIT LICENSE kept) + deterministic legacy SQLite queue seed",
       "depends_on": [],
       "parallel_group": "P0",
-      "checkpoint": "python tools/checkpoint.py M0",
-      "inputs": [
-        "environment/app (v1 MemberHub)",
-        "scripts/gen_seed.py"
-      ],
-      "outputs": [
-        "data/seed.sqlite",
-        "data/memberhub.db"
-      ]
+      "checkpoint": "python tools/checkpoint.py M0"
     },
     {
       "id": "M1",
-      "title": "PostgreSQL v2 schema via Alembic",
+      "title": "PostgreSQL storage backend: PostgresStorage/PostgresHuey, schema/prefix/queue isolation, LISTEN/NOTIFY, FOR UPDATE SKIP LOCKED",
       "depends_on": [
         "M0"
       ],
       "parallel_group": "P1",
-      "checkpoint": "python tools/checkpoint.py M1",
-      "inputs": [
-        "environment/app",
-        "instruction.md"
-      ],
-      "outputs": [
-        "alembic.ini",
-        "migrations/env.py",
-        "migrations/versions/0001_v2_schema.py",
-        "memberhub/v2_models.py",
-        "memberhub/pg_store.py"
-      ]
+      "checkpoint": "python tools/checkpoint.py M1"
     },
     {
       "id": "M2",
-      "title": "Idempotent verified backfill CLI",
+      "title": "Migration core: kv/counter/put_if_empty semantics, default sqlite state, canonical digests, idempotent backfill with sequence advancement",
       "depends_on": [
-        "M0"
+        "M1"
       ],
       "parallel_group": "P1",
-      "checkpoint": "python tools/checkpoint.py M2",
-      "inputs": [
-        "data/seed.sqlite",
-        "v2 schema"
-      ],
-      "outputs": [
-        "memberhub/ops/backfill.py",
-        "memberhub/ops/common.py",
-        "data/backfill_report.json"
-      ]
+      "checkpoint": "python tools/checkpoint.py M2"
     },
     {
       "id": "M3",
-      "title": "Dual write, cutover, rollback and concurrency",
+      "title": "Zero-downtime online backfill: prepare sequence pre-seeding, live dual writes, superset/projection verification, concurrent dual-write + backfill",
       "depends_on": [
-        "M1",
         "M2"
       ],
       "parallel_group": "P2",
-      "checkpoint": "python tools/checkpoint.py M3",
-      "inputs": [
-        "pg_store",
-        "backfill"
-      ],
-      "outputs": [
-        "memberhub/stores.py",
-        "memberhub/ops/cutover.py",
-        "memberhub/main.py (v2)"
-      ]
+      "checkpoint": "python tools/checkpoint.py M3"
     },
     {
       "id": "M4",
-      "title": "Harbor packaging, reference solution and grading suite",
+      "title": "State machine & live traffic: dual-write parity both read directions, cutover/rollback, rollback integrity, real Huey tasks/results, postgres-only freeze + fresh read paths, exact-once concurrency",
       "depends_on": [
         "M3"
       ],
       "parallel_group": "P3",
-      "checkpoint": "python tools/checkpoint.py M4",
-      "inputs": [
-        "v2 implementation"
-      ],
-      "outputs": [
-        "task.toml",
-        "instruction.md",
-        "environment/Dockerfile",
-        "environment/docker-compose.yaml",
-        "solution/solve.sh",
-        "tests/test_*.py (14)"
-      ]
+      "checkpoint": "python tools/checkpoint.py M4"
     },
     {
       "id": "M5",
-      "title": "Mutation testing, model trial, anti-cheat audit, sources",
+      "title": "Harbor packaging, 24 hidden checks + reference solution; empty submission fails, reference passes",
       "depends_on": [
         "M4"
       ],
       "parallel_group": "P4",
-      "checkpoint": "python tools/checkpoint.py M5",
-      "inputs": [
-        "grading suite",
-        "trial workspace"
+      "checkpoint": "python tools/checkpoint.py M5"
+    },
+    {
+      "id": "M6",
+      "title": "12 mutants, independent model trials (2 attempts, honest records), anti-cheat audit, provenance & licenses",
+      "depends_on": [
+        "M5"
       ],
-      "outputs": [
-        "mutants/*",
-        "evidence/*",
-        "sources.csv",
-        "sources-and-licenses.md"
-      ]
+      "parallel_group": "P5",
+      "checkpoint": "python tools/checkpoint.py M6"
     }
   ],
   "edges": [
@@ -119,12 +69,8 @@
       "to": "M1"
     },
     {
-      "from": "M0",
-      "to": "M2"
-    },
-    {
       "from": "M1",
-      "to": "M3"
+      "to": "M2"
     },
     {
       "from": "M2",
@@ -137,6 +83,10 @@
     {
       "from": "M4",
       "to": "M5"
+    },
+    {
+      "from": "M5",
+      "to": "M6"
     }
   ],
   "parallel_groups": {
@@ -144,13 +94,15 @@
       "M1",
       "M2"
     ],
-    "note": "M1 (schema) and M2 (backfill code) can be authored concurrently; M2 execution needs M1 at runtime."
+    "note": "PostgreSQL backend and the migration core can be authored concurrently; backfill execution depends on both."
   },
   "critical_path": [
     "M0",
     "M1",
+    "M2",
     "M3",
     "M4",
-    "M5"
+    "M5",
+    "M6"
   ]
 }

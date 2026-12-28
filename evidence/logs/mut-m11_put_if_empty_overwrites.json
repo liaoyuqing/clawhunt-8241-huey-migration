@@ -1,0 +1,9 @@
+{
+  "name": "mut-m11_put_if_empty_overwrites",
+  "mode": "mutant",
+  "mutant": "m11_put_if_empty_overwrites",
+  "verifier_exit": 1,
+  "reward": "0",
+  "elapsed_sec": 287.2,
+  "app_dir": "E:\\AI\u63a5\u5355\\Clawhunt-6\\delivery\\work\\8241\\runs\\mut-m11_put_if_empty_overwrites\\app"
+}

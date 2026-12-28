@@ -1,18 +1,212 @@
-..............                                                           [100%]
+...F..........F.F..F...F                                                 [100%]
+=================================== FAILURES ===================================
+________________ test_kv_results_put_peek_pop_and_put_if_empty _________________
+
+    def test_kv_results_put_peek_pop_and_put_if_empty():
+        storage = PostgresStorage(name="kv", dsn=PG_DSN, blocking=False, table_prefix=uid("k"))
+        try:
+            assert storage.peek_data(b"missing") is EmptyData
+            assert storage.pop_data(b"missing") is EmptyData
+            storage.put_data(b"r1", b"v1", is_result=True)
+            assert storage.peek_data(b"r1") == b"v1"
+            assert storage.has_data_for_key(b"r1") is True
+            assert storage.result_store_size() == 1
+            storage.put_data(b"r1", b"v2", is_result=True)
+            assert storage.peek_data(b"r1") == b"v2"
+            assert {(k.decode() if isinstance(k, bytes) else k): v for k, v in storage.result_items().items()} == {"r1": b"v2"}
+    
+            assert storage.put_if_empty(b"lock", b"owner1") is True
+            assert storage.put_if_empty(b"lock", b"owner2") is False
+            assert storage.peek_data(b"lock") == b"owner1"
+            assert storage.pop_data(b"lock") == b"owner1"
+            assert storage.has_data_for_key(b"lock") is False
+    
+            storage.delete_data(b"r1")
+            assert storage.result_store_size() == 0
+            storage.put_data(b"a", b"1", is_result=True)
+            storage.put_data(b"b", b"2")
+            assert storage.result_store_size() == 2
+            storage.flush_results()
+            assert storage.result_store_size() == 0
+>           assert storage.peek_many([b"a", b"b"]) == [EmptyData, EmptyData]
+E           AttributeError: 'PostgresStorage' object has no attribute 'peek_many'
+
+/tests/test_04_kv_results.py:33: AttributeError
+_______ test_dual_write_with_sqlite_read_keeps_both_databases_identical ________
+
+    def test_dual_write_with_sqlite_read_keeps_both_databases_identical():
+        case = Case("d15").empty_db()
+        case.backfill()
+        case.cutover("sqlite", "dual")
+        storage = case.store(name="app")
+        try:
+            storage.enqueue(b"dual-1", priority=4)
+            storage.enqueue(b"dual-2")
+            storage.add_to_schedule(b"sched-1", now())
+            storage.put_data(b"res-1", b"val-1", is_result=True)
+            assert storage.incr(b"cnt", 3) == 3
+            assert storage.put_if_empty(b"lock-1", b"owner") is True
+            assert storage.put_if_empty(b"lock-1", b"other") is False
+            assert storage.peek_data(b"res-1") == b"val-1"
+            assert storage.pop_data(b"res-1") == b"val-1"
+            assert storage.dequeue() == b"dual-1"
+            assert storage.enqueued_items() == [b"dual-2"]
+            assert_parity(case.sqlite, case.prefix)
+            assert storage.queue_size() == 1 and storage.schedule_size() == 1
+>           assert storage.delete_data(b"res-1") is None
+E           AssertionError: assert False is None
+E            +  where False = delete_data(b'res-1')
+E            +    where delete_data = <huey.migration.MigratingStorage object at 0x70c7503c4510>.delete_data
+
+/tests/test_15_dual_sqlite_read.py:23: AssertionError
+________ test_rollback_to_sqlite_preserves_every_row_written_while_dual ________
+
+    def test_rollback_to_sqlite_preserves_every_row_written_while_dual():
+        case = Case("r17").empty_db()
+        case.backfill()
+        case.cutover("postgres", "dual")
+        try:
+            storage = case.store(name="app")
+            try:
+                storage.enqueue(b"a", priority=0)
+                storage.enqueue(b"b", priority=5)
+                storage.enqueue(b"c", priority=0)
+                storage.add_to_schedule(b"s2", now() - __import__("datetime").timedelta(seconds=2))
+                storage.add_to_schedule(b"s1", now() - __import__("datetime").timedelta(seconds=1))
+                storage.put_data(b"k", b"v", is_result=True)
+                storage.incr(b"cnt", 3)
+            finally:
+                storage.close()
+            assert_parity(case.sqlite, case.prefix)
+            case.cutover("sqlite", "sqlite")
+    
+            conn = sqlite3.connect(case.sqlite)
+            try:
+                assert conn.execute("pragma integrity_check").fetchone()[0] == "ok"
+            finally:
+                conn.close()
+    
+            rolled = case.store(name="app")
+            try:
+                assert rolled.peek_data(b"k") == b"v"
+                assert rolled.dequeue() == b"b"
+                assert rolled.dequeue() == b"a"
+                assert rolled.dequeue() == b"c"
+                assert rolled.read_schedule(now()) == [b"s2", b"s1"]
+                assert rolled.incr(b"cnt") == 4
+            finally:
+                rolled.close()
+            # rollback never deleted the postgres copy
+            from conftest import pg_rows
+>           assert len(pg_rows(case.prefix, "task")) == 0  # consumed above only from sqlite
+E           AssertionError: assert 3 == 0
+E            +  where 3 = len([{'data': '61', 'id': 1, 'priority': 0.0, 'queue': 'app'}, {'data': '62', 'id': 2, 'priority': 5.0, 'queue': 'app'}, {'data': '63', 'id': 3, 'priority': 0.0, 'queue': 'app'}])
+E            +    where [{'data': '61', 'id': 1, 'priority': 0.0, 'queue': 'app'}, {'data': '62', 'id': 2, 'priority': 5.0, 'queue': 'app'}, {'data': '63', 'id': 3, 'priority': 0.0, 'queue': 'app'}] = <function pg_rows at 0x70c75074f1a0>('r17d2053ae7', 'task')
+E            +      where 'r17d2053ae7' = <conftest.Case object at 0x70c74ff024d0>.prefix
+
+/tests/test_17_rollback.py:43: AssertionError
+_____ test_full_cutover_freezes_sqlite_and_serves_everything_from_postgres _____
+
+    def test_full_cutover_freezes_sqlite_and_serves_everything_from_postgres():
+        case = Case("f20").empty_db()
+        case.backfill()
+        case.cutover("sqlite", "dual")
+        case.cutover("postgres", "dual")
+        case.cutover("postgres", "postgres")
+        huey = Huey(name="app", storage_class=open_storage, sqlite_path=case.sqlite,
+                    pg_dsn=PG_DSN, state_path=case.state, table_prefix=case.prefix)
+    
+        @huey.task()
+        def ident(value):
+            return value
+    
+        try:
+            before = {t: digest(sqlite_rows(case.sqlite, t)) for t in ("task", "schedule", "kv", "counter")}
+            results = [ident(i) for i in range(8)]
+            for _ in range(8):
+                task = huey.dequeue()
+                assert task is not None
+                huey.execute(task)
+            assert len(pg_rows(case.prefix, "kv")) >= 8
+>           assert len(pg_rows(case.prefix, "counter")) >= 1
+E           AssertionError: assert 0 >= 1
+E            +  where 0 = len([])
+E            +    where [] = pg_rows('f200153e11a', 'counter')
+E            +      where 'f200153e11a' = <conftest.Case object at 0x70c74ff03c50>.prefix
+
+/tests/test_20_postgres_only_freeze.py:28: AssertionError
+_______________ test_table_prefix_sanitizing_and_queue_isolation _______________
+
+    def test_table_prefix_sanitizing_and_queue_isolation():
+        raw_prefix = "zz-!dirty.prefix_1"
+        clean = "zzdirtyprefix_1"
+        storage = PostgresStorage(name="alpha", dsn=PG_DSN, blocking=False, table_prefix=raw_prefix)
+        beta = PostgresStorage(name="beta", dsn=PG_DSN, blocking=False, table_prefix=raw_prefix)
+        try:
+            storage.enqueue(b"for-alpha", priority=1)
+            storage.add_to_schedule(b"sched-alpha", __import__("datetime").datetime.now(__import__("datetime").timezone.utc))
+            storage.put_data(b"k", b"alpha", is_result=True)
+            assert storage.incr(b"counter", 5) == 5
+            assert storage.queue_size() == 1 and beta.queue_size() == 0
+            assert beta.enqueued_items() == [] and beta.scheduled_items() == []
+            beta.put_data(b"k", b"beta", is_result=True)
+            assert storage.peek_data(b"k") == b"alpha"
+            assert beta.peek_data(b"k") == b"beta"
+            assert beta.incr(b"counter", 1) == 1
+            assert storage.dequeue() == b"for-alpha" and beta.dequeue() is None
+            assert pg_scalar("select to_regclass(%s)", (clean + "_task",)) is not None
+            assert pg_scalar("select to_regclass(%s)", (clean + "_kv",)) is not None
+        finally:
+            storage.close()
+            beta.close()
+    
+        case = Case("pf")
+>       proc = case.backfill()
+
+/tests/test_24_prefix_isolation.py:30: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+/tests/conftest.py:91: in backfill
+    return run_cli(args, check=False) if expect not in (0,) else run_cli(args)
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+args = ['backfill', '--sqlite', '/tmp/huey_mig_tests/pf72758b55.sqlite', '--pg-dsn', 'postgresql://memberhub@db:5432/memberhub', '--table-prefix', ...]
+env = None, check = True, timeout = 180
+
+    def run_cli(args: list[str], env: dict | None = None, check: bool = True, timeout: int = 180) -> subprocess.CompletedProcess:
+        proc = subprocess.run([sys.executable, "-m", "huey.migration"] + args, cwd="/app",
+                              env=env or cli_env(), capture_output=True, text=True, timeout=timeout)
+        if check and proc.returncode != 0:
+>           raise AssertionError("cli failed rc=%s: %s\nstdout=%s\nstderr=%s" % (
+                proc.returncode, args, proc.stdout[-600:], proc.stderr[-1200:]))
+E           AssertionError: cli failed rc=2: ['backfill', '--sqlite', '/tmp/huey_mig_tests/pf72758b55.sqlite', '--pg-dsn', 'postgresql://memberhub@db:5432/memberhub', '--table-prefix', 'pf72758b55', '--report', '/tmp/huey_mig_tests/pf72758b55.report.json']
+E           stdout=
+E           stderr=backfill failed: FileNotFoundError: /tmp/huey_mig_tests/pf72758b55.sqlite
+
+/tests/conftest.py:61: AssertionError
 ==================================== PASSES ====================================
 =========================== short test summary info ============================
-PASSED ../tests/test_01_healthz_and_routes.py::test_healthz_reports_v2_backends_and_twelve_routes
-PASSED ../tests/test_02_alembic_roundtrip.py::test_alembic_upgrade_idempotent_and_downgrade_roundtrip
-PASSED ../tests/test_03_backfill_report.py::test_backfill_is_idempotent_and_report_hashes_match
-PASSED ../tests/test_04_data_fidelity.py::test_postgres_types_and_row_level_fidelity
-PASSED ../tests/test_05_full_parity.py::test_every_row_in_six_tables_matches_between_sqlite_and_postgres
-PASSED ../tests/test_06_dual_write.py::test_dual_write_modes_keep_sqlite_and_postgres_identical
-PASSED ../tests/test_07_rollback.py::test_rollback_to_sqlite_keeps_dual_written_rows_readable
-PASSED ../tests/test_08_rest_contract.py::test_rest_contract_end_to_end_and_validation_parity
-PASSED ../tests/test_09_pricing_half_cent.py::test_decimal_half_up_pricing_matches_on_both_backends
-PASSED ../tests/test_10_concurrent_pay.py::test_concurrent_pay_is_idempotent_in_dual_mode
-PASSED ../tests/test_11_concurrent_issue.py::test_concurrent_invoice_issue_is_idempotent_in_dual_mode
-PASSED ../tests/test_12_audit_outbox_parity.py::test_audit_outbox_and_counters_are_identical_after_dual_writes
-PASSED ../tests/test_13_constraints.py::test_postgres_partial_unique_indexes_and_check_constraints
-PASSED ../tests/test_14_full_cutover.py::test_full_cutover_reads_and_writes_postgres_only_with_pg_concurrency
-14 passed in 107.27s (0:01:47)
+PASSED ../tests/test_01_exports_and_schema.py::test_postgres_huey_exports_schema_and_basic_task_roundtrip
+PASSED ../tests/test_02_priority_fifo.py::test_priority_queue_ordering_and_items_limit
+PASSED ../tests/test_03_schedule.py::test_schedule_add_list_read_and_flush
+PASSED ../tests/test_05_counters_flush.py::test_counters_are_atomic_per_queue_and_flush_methods_work
+PASSED ../tests/test_06_blocking_notify.py::test_blocking_dequeue_wakes_on_enqueue_and_times_out
+PASSED ../tests/test_07_concurrent_dequeue_threads.py::test_concurrent_dequeue_threads_deliver_each_task_exactly_once
+PASSED ../tests/test_08_concurrent_dequeue_processes.py::test_concurrent_dequeue_processes_deliver_each_task_exactly_once
+PASSED ../tests/test_09_concurrent_schedule.py::test_concurrent_read_schedule_returns_due_tasks_exactly_once
+PASSED ../tests/test_10_open_storage_default.py::test_open_storage_defaults_to_sqlite_without_touching_postgres
+PASSED ../tests/test_11_backfill_report.py::test_backfill_report_rows_and_sequences
+PASSED ../tests/test_12_backfill_idempotent.py::test_backfill_rerun_is_a_noop_with_identical_report
+PASSED ../tests/test_13_backfill_mismatch.py::test_backfill_detects_target_drift_and_recovers
+PASSED ../tests/test_14_cutover_state.py::test_cutover_state_machine_validation_and_status
+PASSED ../tests/test_16_dual_postgres_read.py::test_dual_write_with_postgres_read_serves_and_mirrors_values
+PASSED ../tests/test_18_huey_tasks_dual.py::test_real_huey_tasks_and_results_roundtrip_in_both_dual_modes
+PASSED ../tests/test_19_live_traffic.py::test_cutover_sequence_with_tasks_enqueued_and_executed_between_steps
+PASSED ../tests/test_21_pg_consumers.py::test_postgres_only_parallel_task_execution_is_exactly_once
+PASSED ../tests/test_22_bulk_perf.py::test_bulk_backfill_and_large_queue_throughput
+PASSED ../tests/test_23_upstream_regression.py::test_existing_sqlite_and_memory_storages_still_behave
+FAILED ../tests/test_04_kv_results.py::test_kv_results_put_peek_pop_and_put_if_empty
+FAILED ../tests/test_15_dual_sqlite_read.py::test_dual_write_with_sqlite_read_keeps_both_databases_identical
+FAILED ../tests/test_17_rollback.py::test_rollback_to_sqlite_preserves_every_row_written_while_dual
+FAILED ../tests/test_20_postgres_only_freeze.py::test_full_cutover_freezes_sqlite_and_serves_everything_from_postgres
+FAILED ../tests/test_24_prefix_isolation.py::test_table_prefix_sanitizing_and_queue_isolation
+5 failed, 19 passed in 118.77s (0:01:58)

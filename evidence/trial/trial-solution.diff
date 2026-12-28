@@ -1,1942 +1,1557 @@
---- a/alembic.ini
-+++ b/alembic.ini
-@@ -0,0 +1,39 @@
-+[alembic]
-+script_location = %(here)s/migrations
-+prepend_sys_path = %(here)s
-+path_separator = os
-+sqlalchemy.url = postgresql+psycopg://memberhub@127.0.0.1:5432/memberhub
-+
-+[loggers]
-+keys = root,sqlalchemy,alembic
-+
-+[handlers]
-+keys = console
-+
-+[formatters]
-+keys = generic
-+
-+[logger_root]
-+level = WARN
-+handlers = console
-+qualname =
-+
-+[logger_sqlalchemy]
-+level = WARN
-+handlers =
-+qualname = sqlalchemy.engine
-+
-+[logger_alembic]
-+level = INFO
-+handlers =
-+qualname = alembic
-+
-+[handler_console]
-+class = StreamHandler
-+args = (sys.stderr,)
-+level = NOTSET
-+formatter = generic
-+
-+[formatter_generic]
-+format = %(levelname)-5.5s [%(name)s] %(message)s
-+datefmt = %H:%M:%S
---- a/memberhub\config.py
-+++ b/memberhub\config.py
-@@ -1,8 +1,12 @@
--"""Runtime configuration (v1 baseline: SQLite only).
-+"""Runtime configuration for MemberHub v1/v2.
+--- a/huey\__init__.py
++++ b/huey\__init__.py
+@@ -6,6 +6,7 @@
+ from huey.api import Huey
+ from huey.api import FileHuey
+ from huey.api import MemoryHuey
++from huey.api import PostgresHuey
+ from huey.api import PriorityRedisExpireHuey
+ from huey.api import PriorityRedisHuey
+ from huey.api import RedisExpireHuey
+--- a/huey\api.py
++++ b/huey\api.py
+@@ -30,6 +30,7 @@
+ from huey.storage import BlackHoleStorage
+ from huey.storage import FileStorage
+ from huey.storage import MemoryStorage
++from huey.storage import PostgresStorage
+ from huey.storage import PriorityRedisExpireStorage
+ from huey.storage import PriorityRedisStorage
+ from huey.storage import RedisExpireStorage
+@@ -1455,6 +1456,9 @@
+ class SqliteHuey(Huey):
+     storage_class = SqliteStorage
  
- Environment variables:
- - MEMBERHUB_DB_URL: SQLAlchemy URL of the SQLite database.
-   Default: <app-root>/data/memberhub.db
-+- MEMBERHUB_PG_URL: SQLAlchemy URL of the PostgreSQL 16 database (v2).
-+- MEMBERHUB_STATE_FILE: backend state JSON (default <app-root>/data/backends.json).
-+- MEMBERHUB_SOURCE_DB: SQLite source used by the backfill CLI.
-+- MEMBERHUB_BACKFILL_REPORT: path of the backfill verification report.
- """
- from __future__ import annotations
++class PostgresHuey(Huey):
++    storage_class = PostgresStorage
++
+ class RedisHuey(Huey):
+     storage_class = RedisStorage
  
-@@ -11,6 +15,15 @@
- 
- APP_ROOT = Path(__file__).resolve().parent.parent
- DATA_DIR = APP_ROOT / "data"
-+DEFAULT_STATE_FILE = DATA_DIR / "backends.json"
-+DEFAULT_BACKFILL_REPORT = DATA_DIR / "backfill_report.json"
+--- a/huey\migration.py
++++ b/huey\migration.py
+@@ -0,0 +1,978 @@
++"""Online SQLite -> PostgreSQL migration tooling for Huey.
 +
++This module provides:
 +
-+def _sqlite_path_from_url(raw: str) -> Path | None:
-+    prefix = "sqlite:///"
-+    if raw.startswith(prefix):
-+        return Path(raw[len(prefix):])
-+    return None
- 
- 
- def sqlite_db_url() -> str:
-@@ -18,3 +31,47 @@
-     if raw:
-         return raw
-     return "sqlite:///" + str(DATA_DIR / "memberhub.db").replace("\\", "/")
-+
-+
-+def sqlite_db_path() -> Path:
-+    raw = os.environ.get("MEMBERHUB_DB_URL")
-+    if raw:
-+        path = _sqlite_path_from_url(raw)
-+        if path is not None:
-+            return path
-+    return DATA_DIR / "memberhub.db"
-+
-+
-+def state_file_path() -> Path:
-+    raw = os.environ.get("MEMBERHUB_STATE_FILE")
-+    return Path(raw) if raw else DEFAULT_STATE_FILE
-+
-+
-+def source_db_path() -> Path:
-+    raw = os.environ.get("MEMBERHUB_SOURCE_DB")
-+    if raw:
-+        path = _sqlite_path_from_url(raw)
-+        return path if path is not None else Path(raw)
-+    return DATA_DIR / "memberhub.db"
-+
-+
-+def backfill_report_path() -> Path:
-+    raw = os.environ.get("MEMBERHUB_BACKFILL_REPORT")
-+    return Path(raw) if raw else DEFAULT_BACKFILL_REPORT
-+
-+
-+def pg_url() -> str | None:
-+    raw = os.environ.get("MEMBERHUB_PG_URL")
-+    if raw and raw.strip():
-+        return raw.strip()
-+    return None
-+
-+
-+def normalize_pg_url(url: str) -> str:
-+    """Accept postgres://, postgresql:// and postgresql+psycopg:// URLs."""
-+    url = (url or "").strip()
-+    if url.startswith("postgres://"):
-+        return "postgresql+psycopg://" + url[len("postgres://"):]
-+    if url.startswith("postgresql://"):
-+        return "postgresql+psycopg://" + url[len("postgresql://"):]
-+    return url
---- a/memberhub\dual.py
-+++ b/memberhub\dual.py
-@@ -0,0 +1,209 @@
-+"""Dual-write store: one command applied to SQLite and PostgreSQL together.
-+
-+A single _DualTx wraps both transactions. Reads are served by the active read
-+backend and mirrored on the other store (which also acquires its row locks);
-+writes are issued to both. Sequence IDs are allocated once (max of both
-+counters + 1) and written to both counters, so both databases receive the
-+same IDs, audit rows, outbox rows and counter values. Both transactions are
-+flushed before either commit so constraint failures roll both back.
++* ``open_storage`` / :class:`MigratingStorage`: a live storage that consults
++  a small JSON state file on every operation, allowing an online cutover
++  between SQLite and PostgreSQL (with a dual-write transition phase).
++* ``backfill`` / ``python -m huey.migration backfill``: copy rows from a
++  legacy SQLite queue database into PostgreSQL and verify them.
++* ``cutover`` / ``status`` CLI commands for changing/inspecting state.
 +"""
-+from __future__ import annotations
-+
-+import threading
-+from typing import Any, Callable
-+
-+from .v1_models import Counter
-+from .v1_store import SqliteTx
-+from .v2_store import PgTx
-+
-+LIST_READS = {
-+    "active_leases_for_member",
-+    "invoices_for_lease",
-+    "overlapping_active_leases",
-+}
-+SINGLE_READS = {
-+    "get_member",
-+    "get_lease",
-+    "get_invoice",
-+    "get_invoice_by_period",
-+}
-+
-+
-+class BackendDivergenceError(RuntimeError):
-+    """The two stores disagree, so a dual write cannot be applied safely."""
-+
-+
-+def _sorted_rows(rows: list[dict]) -> list[dict]:
-+    return sorted(rows, key=lambda row: row.get("id", ""))
-+
-+
-+class _DualTx:
-+    def __init__(self, sqlite_tx: SqliteTx, pg_tx: PgTx, primary: str):
-+        self.sqlite = sqlite_tx
-+        self.pg = pg_tx
-+        self.primary_kind = primary
-+        self.primary = sqlite_tx if primary == "sqlite" else pg_tx
-+        self.secondary = pg_tx if primary == "sqlite" else sqlite_tx
-+
-+    # ---- sequences ----
-+    def _sqlite_peek(self, name: str) -> int:
-+        row = self.sqlite.s.get(Counter, name)
-+        return int(row.value) if row is not None else 0
-+
-+    def _sqlite_set(self, name: str, value: int) -> None:
-+        row = self.sqlite.s.get(Counter, name)
-+        if row is None:
-+            self.sqlite.s.add(Counter(name=name, value=int(value)))
-+        else:
-+            row.value = int(value)
-+        self.sqlite.s.flush()
-+
-+    def next_seq(self, name: str) -> int:
-+        sqlite_value = self._sqlite_peek(name)
-+        pg_value = self.pg.peek_seq(name)
-+        value = max(sqlite_value, pg_value) + 1
-+        self._sqlite_set(name, value)
-+        self.pg.set_seq(name, value)
-+        return value
-+
-+    # ---- reads ----
-+    def _read(self, method: str, *args: Any):
-+        primary_value = getattr(self.primary, method)(*args)
-+        secondary_value = getattr(self.secondary, method)(*args)
-+        if method in LIST_READS:
-+            if _sorted_rows(primary_value) != _sorted_rows(secondary_value):
-+                raise BackendDivergenceError(f"stores disagree on {method}")
-+        elif primary_value != secondary_value:
-+            raise BackendDivergenceError(f"stores disagree on {method}")
-+        return primary_value
-+
-+    def get_member(self, member_id: str) -> dict | None:
-+        return self._read("get_member", member_id)
-+
-+    def get_lease(self, lease_id: str) -> dict | None:
-+        return self._read("get_lease", lease_id)
-+
-+    def get_invoice(self, invoice_id: str) -> dict | None:
-+        return self._read("get_invoice", invoice_id)
-+
-+    def get_invoice_by_period(
-+        self, lease_id: str, period_start: str, period_end: str
-+    ) -> dict | None:
-+        return self._read("get_invoice_by_period", lease_id, period_start, period_end)
-+
-+    def active_leases_for_member(self, member_id: str) -> list[dict]:
-+        return self._read("active_leases_for_member", member_id)
-+
-+    def invoices_for_lease(self, lease_id: str) -> list[dict]:
-+        return self._read("invoices_for_lease", lease_id)
-+
-+    def overlapping_active_leases(
-+        self, member_id: str, start_date: str, end_date: str
-+    ) -> list[dict]:
-+        return self._read("overlapping_active_leases", member_id, start_date, end_date)
-+
-+    # ---- writes (both stores, same values) ----
-+    def insert_member(self, row: dict) -> None:
-+        self.sqlite.insert_member(row)
-+        self.pg.insert_member(row)
-+
-+    def insert_lease(self, row: dict) -> None:
-+        self.sqlite.insert_lease(row)
-+        self.pg.insert_lease(row)
-+
-+    def insert_invoice(self, row: dict) -> None:
-+        self.sqlite.insert_invoice(row)
-+        self.pg.insert_invoice(row)
-+
-+    def insert_audit(self, row: dict) -> None:
-+        self.sqlite.insert_audit(row)
-+        self.pg.insert_audit(row)
-+
-+    def insert_outbox(self, row: dict) -> None:
-+        self.sqlite.insert_outbox(row)
-+        self.pg.insert_outbox(row)
-+
-+    def update_member(self, member_id: str, changes: dict) -> None:
-+        self.sqlite.update_member(member_id, changes)
-+        self.pg.update_member(member_id, changes)
-+
-+    def update_lease(self, lease_id: str, changes: dict) -> None:
-+        self.sqlite.update_lease(lease_id, changes)
-+        self.pg.update_lease(lease_id, changes)
-+
-+    def update_invoice(self, invoice_id: str, changes: dict) -> None:
-+        self.sqlite.update_invoice(invoice_id, changes)
-+        self.pg.update_invoice(invoice_id, changes)
-+
-+
-+class DualStore:
-+    """Store that runs every command against SQLite and PostgreSQL."""
-+
-+    backend = "dual"
-+
-+    def __init__(
-+        self, sqlite_store, postgres_store, primary: str = "sqlite", lock=None
-+    ):
-+        if primary not in ("sqlite", "postgres"):
-+            raise ValueError("primary must be sqlite or postgres")
-+        self.sqlite = sqlite_store
-+        self.postgres = postgres_store
-+        self.primary = primary
-+        # Share one re-entrant lock between all dual stores of a process.
-+        self._lock = lock if lock is not None else threading.RLock()
-+
-+    def _primary_store(self):
-+        return self.sqlite if self.primary == "sqlite" else self.postgres
-+
-+    def write(self, fn: Callable[[_DualTx], Any]) -> Any:
-+        # The process-local lock keeps the two commits of one command together;
-+        # SQLite BEGIN IMMEDIATE serializes writers across processes as well.
-+        with self._lock:
-+            sqlite_session = self.sqlite.begin_write()
-+            pg_session = self.postgres._Session()
-+            try:
-+                sqlite_tx = SqliteTx(sqlite_session)
-+                pg_tx = PgTx(pg_session, for_update=True)
-+                tx = _DualTx(sqlite_tx, pg_tx, self.primary)
-+                result = fn(tx)
-+                sqlite_session.flush()
-+                pg_session.flush()
-+                sqlite_session.commit()
-+                pg_session.commit()
-+                return result
-+            except Exception:
-+                try:
-+                    sqlite_session.rollback()
-+                except Exception:
-+                    pass
-+                try:
-+                    pg_session.rollback()
-+                except Exception:
-+                    pass
-+                raise
-+            finally:
-+                try:
-+                    sqlite_session.close()
-+                except Exception:
-+                    pass
-+                try:
-+                    pg_session.close()
-+                except Exception:
-+                    pass
-+
-+    def _read(self, method: str, *args: Any):
-+        return getattr(self._primary_store(), method)(*args)
-+
-+    def get_member(self, member_id: str) -> dict | None:
-+        return self._read("get_member", member_id)
-+
-+    def get_lease(self, lease_id: str) -> dict | None:
-+        return self._read("get_lease", lease_id)
-+
-+    def get_invoice(self, invoice_id: str) -> dict | None:
-+        return self._read("get_invoice", invoice_id)
-+
-+    def get_invoice_by_period(
-+        self, lease_id: str, period_start: str, period_end: str
-+    ) -> dict | None:
-+        return self._read("get_invoice_by_period", lease_id, period_start, period_end)
---- a/memberhub\main.py
-+++ b/memberhub\main.py
-@@ -1,13 +1,13 @@
--"""FastAPI application factory (v1 baseline: SQLite store)."""
-+"""FastAPI application factory (v2: SQLite/PostgreSQL runtime backends)."""
- from __future__ import annotations
- 
- from fastapi import Body, FastAPI, Header, Request, Response
- from fastapi.responses import JSONResponse
-+from sqlalchemy.exc import OperationalError
- 
- from . import service
--from .config import sqlite_db_url
-+from .runtime import BackendError, Runtime
- from .service import ApiError
--from .v1_store import SqliteStore
- 
- 
- def _resp(result: tuple[int, dict | None]) -> Response:
-@@ -18,25 +18,68 @@
- 
- 
- def create_app() -> FastAPI:
--    store = SqliteStore(sqlite_db_url())
--    app = FastAPI(title="memberhub", version="1.1.0")
--    app.state.store = store
-+    runtime = Runtime()
-+    app = FastAPI(title="memberhub", version="2.0.0")
-+    # Keep the v1 attribute available for callers that used app.state.store.
-+    app.state.store = runtime.sqlite
-+    app.state.runtime = runtime
- 
-     @app.exception_handler(ApiError)
-     async def _api_error(_request: Request, exc: ApiError):
-         return JSONResponse(status_code=exc.status, content={"detail": exc.detail})
- 
-+    def _guard(fn):
-+        """Resolve a store per request and map backend failures to clean errors."""
-+        try:
-+            return fn()
-+        except ApiError:
-+            raise
-+        except BackendError as exc:
-+            raise ApiError(503, exc.detail) from exc
-+        except OperationalError as exc:
-+            raise ApiError(503, "backend_unavailable") from exc
-+
-     @app.get("/healthz")
-     def healthz():
--        return {"status": "ok", "service": "memberhub"}
-+        from .runtime import read_state
-+
-+        ok, state, detail = runtime.health()
-+        if ok:
-+            return {
-+                "status": "ok",
-+                "service": "memberhub",
-+                "schema_version": "v2",
-+                "read_backend": state["read_backend"],
-+                "write_backend": state["write_backend"],
-+            }
-+        if state is None:
-+            try:
-+                state = read_state()
-+            except BackendError:
-+                state = {"read_backend": None, "write_backend": None}
-+        return JSONResponse(
-+            status_code=503,
-+            content={
-+                "status": "error",
-+                "service": "memberhub",
-+                "schema_version": "v2",
-+                "read_backend": state.get("read_backend"),
-+                "write_backend": state.get("write_backend"),
-+                "detail": detail,
-+            },
-+        )
- 
-     @app.post("/members")
-     def create_member(body: dict = Body(...), x_actor: str | None = Header(default=None)):
--        return _resp(service.create_member(store, x_actor, body))
-+        return _resp(
-+            _guard(lambda: service.create_member(runtime.write_store(), x_actor, body))
-+        )
- 
-     @app.get("/members/{member_id}")
-     def get_member(member_id: str):
--        return _resp(service.get_member(store, member_id))
-+        return _resp(
-+            _guard(lambda: service.get_member(runtime.read_store(), member_id))
-+        )
- 
-     @app.patch("/members/{member_id}")
-     def update_member(
-@@ -44,27 +87,47 @@
-         body: dict = Body(...),
-         x_actor: str | None = Header(default=None),
-     ):
--        return _resp(service.update_member(store, x_actor, member_id, body))
-+        return _resp(
-+            _guard(
-+                lambda: service.update_member(
-+                    runtime.write_store(), x_actor, member_id, body
-+                )
-+            )
-+        )
- 
-     @app.delete("/members/{member_id}")
-     def delete_member(member_id: str, x_actor: str | None = Header(default=None)):
--        return _resp(service.delete_member(store, x_actor, member_id))
-+        return _resp(
-+            _guard(
-+                lambda: service.delete_member(runtime.write_store(), x_actor, member_id)
-+            )
-+        )
- 
-     @app.post("/leases")
-     def create_lease(body: dict = Body(...), x_actor: str | None = Header(default=None)):
--        return _resp(service.create_lease(store, x_actor, body))
-+        return _resp(
-+            _guard(lambda: service.create_lease(runtime.write_store(), x_actor, body))
-+        )
- 
-     @app.get("/leases/{lease_id}")
-     def get_lease(lease_id: str):
--        return _resp(service.get_lease(store, lease_id))
-+        return _resp(_guard(lambda: service.get_lease(runtime.read_store(), lease_id)))
- 
-     @app.post("/leases/{lease_id}/cancel")
-     def cancel_lease(lease_id: str, x_actor: str | None = Header(default=None)):
--        return _resp(service.cancel_lease(store, x_actor, lease_id))
-+        return _resp(
-+            _guard(lambda: service.cancel_lease(runtime.write_store(), x_actor, lease_id))
-+        )
- 
-     @app.get("/leases/{lease_id}/preview")
-     def preview_lease(lease_id: str, period_start: str, period_end: str):
--        return _resp(service.preview_lease(store, lease_id, period_start, period_end))
-+        return _resp(
-+            _guard(
-+                lambda: service.preview_lease(
-+                    runtime.read_store(), lease_id, period_start, period_end
-+                )
-+            )
-+        )
- 
-     @app.post("/leases/{lease_id}/invoices")
-     def issue_invoice(
-@@ -74,16 +137,28 @@
-         x_actor: str | None = Header(default=None),
-     ):
-         return _resp(
--            service.issue_invoice(store, x_actor, lease_id, period_start, period_end)
-+            _guard(
-+                lambda: service.issue_invoice(
-+                    runtime.write_store(),
-+                    x_actor,
-+                    lease_id,
-+                    period_start,
-+                    period_end,
-+                )
-+            )
-         )
- 
-     @app.get("/invoices/{invoice_id}")
-     def get_invoice(invoice_id: str):
--        return _resp(service.get_invoice(store, invoice_id))
-+        return _resp(
-+            _guard(lambda: service.get_invoice(runtime.read_store(), invoice_id))
-+        )
- 
-     @app.post("/invoices/{invoice_id}/pay")
-     def pay_invoice(invoice_id: str, x_actor: str | None = Header(default=None)):
--        return _resp(service.pay_invoice(store, x_actor, invoice_id))
-+        return _resp(
-+            _guard(lambda: service.pay_invoice(runtime.write_store(), x_actor, invoice_id))
-+        )
- 
-     return app
- 
---- a/memberhub\ops\__init__.py
-+++ b/memberhub\ops\__init__.py
-@@ -0,0 +1 @@
-+"""Operational CLIs for MemberHub v2 (backfill, cutover)."""
---- a/memberhub\ops\backfill.py
-+++ b/memberhub\ops\backfill.py
-@@ -0,0 +1,358 @@
-+"""Idempotent SQLite -> PostgreSQL backfill with row-by-row verification.
-+
-+Usage: python -m memberhub.ops.backfill [--source PATH] [--target URL] [--report PATH]
-+
-+Copies all six tables preserving ids/values (typed storage conversion only),
-+leaves rows that already exist untouched, merges counters with GREATEST, then
-+compares source/target counts and SHA-256 row digests and writes a JSON report.
-+Exit codes: 0 match, 1 mismatch (report still written), 2 config/db error.
-+"""
-+from __future__ import annotations
 +
 +import argparse
 +import hashlib
 +import json
++import os
++import pathlib
 +import sqlite3
 +import sys
-+from datetime import date, datetime, timezone
-+from pathlib import Path
-+from typing import Any
-+
-+from sqlalchemy import create_engine, text
-+from sqlalchemy.engine import make_url
-+from sqlalchemy.exc import SQLAlchemyError
-+
-+from ..config import (
-+    backfill_report_path,
-+    normalize_pg_url,
-+    pg_url,
-+    source_db_path,
-+)
-+from ..v2_store import (
-+    DATE_COLUMNS,
-+    HEAD_REVISION,
-+    TABLE_COLUMNS,
-+    TABLE_NAMES,
-+    TIMESTAMP_COLUMNS,
-+)
-+
-+TS_FORMAT = "%Y-%m-%dT%H:%M:%SZ"
-+
-+INSERT_SQL = {
-+    "members": (
-+        "INSERT INTO members (id, name, tier, status, seat_limit, created_at, updated_at, deleted_at) "
-+        "VALUES (:id, :name, :tier, :status, :seat_limit, :created_at, :updated_at, :deleted_at) "
-+        "ON CONFLICT DO NOTHING"
-+    ),
-+    "leases": (
-+        "INSERT INTO leases (id, member_id, unit_count, start_date, end_date, billing_day, "
-+        "daily_rate_cents, status, created_at, updated_at) "
-+        "VALUES (:id, :member_id, :unit_count, :start_date, :end_date, :billing_day, "
-+        ":daily_rate_cents, :status, :created_at, :updated_at) ON CONFLICT DO NOTHING"
-+    ),
-+    "invoices": (
-+        "INSERT INTO invoices (id, invoice_no, lease_id, member_id, period_start, period_end, "
-+        "days, subtotal_cents, discount_cents, amount_cents, status, issued_at, due_date, "
-+        "paid_at, created_at, updated_at, deleted_at) "
-+        "VALUES (:id, :invoice_no, :lease_id, :member_id, :period_start, :period_end, "
-+        ":days, :subtotal_cents, :discount_cents, :amount_cents, :status, :issued_at, :due_date, "
-+        ":paid_at, :created_at, :updated_at, :deleted_at) ON CONFLICT DO NOTHING"
-+    ),
-+    "audit_events": (
-+        "INSERT INTO audit_events (id, entity_type, entity_id, action, actor, payload, created_at) "
-+        "VALUES (:id, :entity_type, :entity_id, :action, :actor, :payload, :created_at) "
-+        "ON CONFLICT DO NOTHING"
-+    ),
-+    "outbox_events": (
-+        "INSERT INTO outbox_events (id, dedupe_key, topic, aggregate_type, aggregate_id, payload, "
-+        "created_at, published_at) "
-+        "VALUES (:id, :dedupe_key, :topic, :aggregate_type, :aggregate_id, :payload, "
-+        ":created_at, :published_at) ON CONFLICT DO NOTHING"
-+    ),
-+    "counters": (
-+        "INSERT INTO counters (name, value) VALUES (:name, :value) "
-+        "ON CONFLICT (name) DO UPDATE SET value = GREATEST(counters.value, EXCLUDED.value)"
-+    ),
-+}
-+
-+
-+class BackfillError(Exception):
-+    pass
-+
-+
-+def _ts_digest(value: Any) -> Any:
-+    if value is None:
-+        return None
-+    if isinstance(value, datetime):
-+        dt = value
-+        if dt.tzinfo is None:
-+            dt = dt.replace(tzinfo=timezone.utc)
-+        return dt.astimezone(timezone.utc).strftime(TS_FORMAT)
-+    raw = str(value).strip()
-+    dt = datetime.fromisoformat(raw.replace("Z", "+00:00"))
-+    if dt.tzinfo is None:
-+        dt = dt.replace(tzinfo=timezone.utc)
-+    return dt.astimezone(timezone.utc).strftime(TS_FORMAT)
-+
-+
-+def _date_digest(value: Any) -> Any:
-+    if value is None:
-+        return None
-+    if isinstance(value, datetime):
-+        return value.date().isoformat()
-+    if isinstance(value, date):
-+        return value.isoformat()
-+    return date.fromisoformat(str(value)).isoformat()
-+
-+
-+def canonical_line(table: str, row: dict) -> str:
-+    obj: dict[str, Any] = {}
-+    for column in TABLE_COLUMNS[table]:
-+        value = row[column]
-+        if column in TIMESTAMP_COLUMNS.get(table, ()):
-+            value = _ts_digest(value)
-+        elif column in DATE_COLUMNS.get(table, ()):
-+            value = _date_digest(value)
-+        elif isinstance(value, bool):
-+            value = int(value)
-+        obj[column] = value
-+    return json.dumps(obj, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
-+
-+
-+def row_digest(table: str, rows: list[dict]) -> str:
-+    key = "name" if table == "counters" else "id"
-+    lines = [canonical_line(table, row) for row in sorted(rows, key=lambda r: r[key])]
-+    payload = "\n".join(lines)
-+    if payload:
-+        payload += "\n"
-+    return hashlib.sha256(payload.encode("utf-8")).hexdigest()
-+
-+
-+def _to_pg_row(table: str, row: dict) -> dict:
-+    out: dict[str, Any] = {}
-+    for column in TABLE_COLUMNS[table]:
-+        value = row[column]
-+        if value is None:
-+            out[column] = None
-+        elif column in TIMESTAMP_COLUMNS.get(table, ()):
-+            out[column] = _ts_digest(value)
-+            out[column] = datetime.strptime(out[column], TS_FORMAT).replace(
-+                tzinfo=timezone.utc
-+            )
-+        elif column in DATE_COLUMNS.get(table, ()):
-+            out[column] = date.fromisoformat(_date_digest(value))
-+        else:
-+            out[column] = value
-+    return out
-+
-+
-+def _strip_sqlite_url(value: str) -> str:
-+    if value.startswith("sqlite:///"):
-+        return value[len("sqlite:///"):]
-+    return value
-+
-+
-+def read_source(path: Path) -> dict[str, list[dict]]:
-+    if not path.is_file():
-+        raise BackfillError(f"source database not found: {path}")
-+    try:
-+        conn = sqlite3.connect(str(path))
-+    except sqlite3.Error as exc:
-+        raise BackfillError(f"cannot open source database: {exc}") from exc
-+    try:
-+        conn.row_factory = sqlite3.Row
-+        existing = {
-+            row[0]
-+            for row in conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'")
-+        }
-+        missing = [table for table in TABLE_NAMES if table not in existing]
-+        if missing:
-+            raise BackfillError("source is missing tables: " + ", ".join(missing))
-+        tables: dict[str, list[dict]] = {}
-+        for table in TABLE_NAMES:
-+            columns = TABLE_COLUMNS[table]
-+            column_sql = ", ".join('"' + column + '"' for column in columns)
-+            try:
-+                rows = [
-+                    dict(row)
-+                    for row in conn.execute(
-+                        f'SELECT {column_sql} FROM "{table}" ORDER BY 1'
-+                    )
-+                ]
-+            except sqlite3.Error as exc:
-+                raise BackfillError(f"cannot read source table {table}: {exc}") from exc
-+            tables[table] = rows
-+        return tables
-+    finally:
-+        conn.close()
-+
-+
-+def _read_target(engine) -> dict[str, list[dict]]:
-+    tables: dict[str, list[dict]] = {}
-+    with engine.connect() as conn:
-+        for table in TABLE_NAMES:
-+            columns = ", ".join(TABLE_COLUMNS[table])
-+            rows = [
-+                dict(row._mapping)
-+                for row in conn.execute(text(f"SELECT {columns} FROM {table} ORDER BY 1"))
-+            ]
-+            tables[table] = rows
-+    return tables
-+
-+
-+def _counts(conn) -> dict[str, int]:
-+    out: dict[str, int] = {}
-+    for table in TABLE_NAMES:
-+        out[table] = int(conn.execute(text(f"SELECT count(*) FROM {table}")).scalar_one())
-+    return out
-+
-+
-+def _check_schema_head(engine) -> None:
-+    try:
-+        with engine.connect() as conn:
-+            versions = list(
-+                conn.execute(text("SELECT version_num FROM alembic_version")).scalars()
-+            )
-+            if versions != [HEAD_REVISION]:
-+                raise BackfillError(
-+                    f"target schema is not at head {HEAD_REVISION}: {versions!r}"
-+                )
-+            for table in TABLE_NAMES:
-+                exists = conn.execute(
-+                    text("SELECT to_regclass(:name)"), {"name": table}
-+                ).scalar()
-+                if exists is None:
-+                    raise BackfillError(f"target schema is missing table {table}")
-+    except BackfillError:
-+        raise
-+    except SQLAlchemyError as exc:
-+        raise BackfillError(f"cannot inspect target schema: {exc}") from exc
-+
-+
-+def redact_target(url: str) -> str:
-+    try:
-+        return make_url(url).render_as_string(hide_password=True)
-+    except Exception:
-+        return "postgresql://***"
-+
-+
-+def _write_json(path: Path, payload: dict) -> None:
-+    path.parent.mkdir(parents=True, exist_ok=True)
-+    tmp = path.with_name(path.name + ".tmp")
-+    tmp.write_text(
-+        json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
-+    )
-+    tmp.replace(path)
-+
-+
-+def run(source_arg: str | None, target_arg: str | None, report_arg: str | None) -> int:
-+    source = Path(_strip_sqlite_url(source_arg)) if source_arg else source_db_path()
-+    target_raw = target_arg if target_arg else pg_url()
-+    if not target_raw:
-+        raise BackfillError("no target: pass --target or set MEMBERHUB_PG_URL")
-+    report_path = Path(report_arg) if report_arg else backfill_report_path()
-+
-+    source_tables = read_source(source)
-+    try:
-+        normalized_target = normalize_pg_url(target_raw)
-+        target_display = redact_target(normalized_target)
-+        engine = create_engine(
-+            normalized_target,
-+            future=True,
-+            pool_pre_ping=True,
-+            connect_args={"connect_timeout": 10},
-+        )
-+    except Exception as exc:
-+        raise BackfillError(f"invalid target database URL: {exc}") from exc
-+
-+    try:
-+        _check_schema_head(engine)
-+        with engine.begin() as conn:
-+            before = _counts(conn)
-+            for table in TABLE_NAMES:
-+                rows = [_to_pg_row(table, row) for row in source_tables[table]]
-+                if rows:
-+                    conn.execute(text(INSERT_SQL[table]), rows)
-+            after = _counts(conn)
-+        inserted = {table: after[table] - before[table] for table in TABLE_NAMES}
-+
-+        target_tables = _read_target(engine)
-+    except BackfillError:
-+        raise
-+    except SQLAlchemyError as exc:
-+        raise BackfillError(f"target database error: {exc}") from exc
-+    finally:
-+        engine.dispose()
-+
-+    report_tables: dict[str, dict] = {}
-+    all_ok = True
-+    for table in TABLE_NAMES:
-+        source_rows = source_tables[table]
-+        target_rows = target_tables[table]
-+        source_digest = row_digest(table, source_rows)
-+        target_digest = row_digest(table, target_rows)
-+        ok = (
-+            len(source_rows) == len(target_rows)
-+            and source_digest == target_digest
-+        )
-+        all_ok = all_ok and ok
-+        report_tables[table] = {
-+            "source_count": len(source_rows),
-+            "target_count": len(target_rows),
-+            "source_sha256": source_digest,
-+            "target_sha256": target_digest,
-+            "inserted_this_run": inserted[table],
-+            "ok": ok,
-+        }
-+
-+    status = "ok" if all_ok else "mismatch"
-+    report = {
-+        "status": status,
-+        "source": str(source),
-+        "target": target_display,
-+        "tables": report_tables,
-+    }
-+    try:
-+        _write_json(report_path, report)
-+    except OSError as exc:
-+        raise BackfillError(f"cannot write report: {exc}") from exc
-+
-+    summary = {
-+        "status": status,
-+        "report": str(report_path),
-+        "tables": {
-+            table: {
-+                "inserted_this_run": info["inserted_this_run"],
-+                "ok": info["ok"],
-+            }
-+            for table, info in report_tables.items()
-+        },
-+    }
-+    print(json.dumps(summary, ensure_ascii=False, separators=(",", ":")))
-+    return 0 if all_ok else 1
-+
-+
-+def main(argv: list[str] | None = None) -> int:
-+    parser = argparse.ArgumentParser(prog="python -m memberhub.ops.backfill")
-+    parser.add_argument("--source", default=None)
-+    parser.add_argument("--target", default=None)
-+    parser.add_argument("--report", default=None)
-+    args = parser.parse_args(argv)
-+    try:
-+        return run(args.source, args.target, args.report)
-+    except BackfillError as exc:
-+        print(
-+            json.dumps({"status": "error", "error": str(exc)}, ensure_ascii=False),
-+            file=sys.stderr,
-+        )
-+        return 2
-+    except Exception as exc:  # defensive: any unexpected failure is a config/db error
-+        print(
-+            json.dumps({"status": "error", "error": f"{type(exc).__name__}: {exc}"}),
-+            file=sys.stderr,
-+        )
-+        return 2
-+
-+
-+if __name__ == "__main__":
-+    raise SystemExit(main())
---- a/memberhub\ops\cutover.py
-+++ b/memberhub\ops\cutover.py
-@@ -0,0 +1,69 @@
-+"""Safe backend cutover: validate a pair and atomically replace the state file.
-+
-+Usage: python -m memberhub.ops.cutover --read {sqlite,postgres} \
-+           --write {sqlite,dual,postgres} [--state-file PATH]
-+
-+Exit codes: 0 state written, 2 invalid pair / missing MEMBERHUB_PG_URL / IO error.
-+On failure the previous state file is left untouched.
-+"""
-+from __future__ import annotations
-+
-+import argparse
-+import json
-+import sys
-+from pathlib import Path
-+
-+from ..config import pg_url, state_file_path
-+from ..runtime import ALLOWED_PAIRS, write_state
-+
-+READ_CHOICES = ("sqlite", "postgres")
-+WRITE_CHOICES = ("sqlite", "dual", "postgres")
-+
-+
-+def main(argv: list[str] | None = None) -> int:
-+    parser = argparse.ArgumentParser(prog="python -m memberhub.ops.cutover")
-+    parser.add_argument("--read", required=True, choices=READ_CHOICES)
-+    parser.add_argument("--write", required=True, choices=WRITE_CHOICES)
-+    parser.add_argument("--state-file", default=None)
-+    args = parser.parse_args(argv)
-+
-+    pair = (args.read, args.write)
-+    if pair not in ALLOWED_PAIRS:
-+        print(
-+            json.dumps(
-+                {
-+                    "status": "error",
-+                    "error": "invalid_backend_pair",
-+                    "read_backend": args.read,
-+                    "write_backend": args.write,
-+                }
-+            ),
-+            file=sys.stderr,
-+        )
-+        return 2
-+
-+    needs_postgres = args.read == "postgres" or args.write in ("dual", "postgres")
-+    if needs_postgres and not pg_url():
-+        print(
-+            json.dumps({"status": "error", "error": "missing_MEMBERHUB_PG_URL"}),
-+            file=sys.stderr,
-+        )
-+        return 2
-+
-+    state = {"read_backend": args.read, "write_backend": args.write}
-+    target = Path(args.state_file) if args.state_file else state_file_path()
-+    try:
-+        written = write_state(state, target)
-+    except Exception as exc:
-+        print(
-+            json.dumps({"status": "error", "error": f"state_write_failed: {exc}"}),
-+            file=sys.stderr,
-+        )
-+        return 2
-+
-+    print(json.dumps(written, separators=(",", ":")))
-+    return 0
-+
-+
-+if __name__ == "__main__":
-+    raise SystemExit(main())
---- a/memberhub\runtime.py
-+++ b/memberhub\runtime.py
-@@ -0,0 +1,175 @@
-+"""Runtime backend state and store resolution.
-+
-+The state file is read on every request so backend switches apply without a
-+restart. Only four (read, write) pairs are valid:
-+  sqlite/sqlite, sqlite/dual, postgres/dual, postgres/postgres.
-+"""
-+from __future__ import annotations
-+
-+import json
-+import os
 +import tempfile
 +import threading
-+from pathlib import Path
-+from typing import Any
++import time
 +
-+from sqlalchemy import text
-+
-+from .config import normalize_pg_url, pg_url, sqlite_db_url, state_file_path
-+from .dual import DualStore
-+from .sqlite_v2 import SafeSqliteStore
-+from .v2_store import PostgresStore
-+
-+ALLOWED_PAIRS = frozenset(
-+    {
-+        ("sqlite", "sqlite"),
-+        ("sqlite", "dual"),
-+        ("postgres", "dual"),
-+        ("postgres", "postgres"),
-+    }
-+)
-+DEFAULT_STATE = {"read_backend": "sqlite", "write_backend": "sqlite"}
++from huey.constants import EmptyData
++from huey.exceptions import ConfigurationError
++from huey.storage import BaseStorage
++from huey.storage import PeekManyResult
++from huey.storage import PostgresStorage
++from huey.storage import SqliteStorage
++from huey.storage import clean_table_prefix
++from huey.storage import postgres_table_ddl
++from huey.storage import psycopg
++from huey.storage import _storage_bytes as to_bytes
++from huey.storage import _storage_key_text as key_text
 +
 +
-+class BackendError(Exception):
-+    """The configured backend pair is invalid or unavailable."""
++VALID_READ_BACKENDS = ('sqlite', 'postgres')
++VALID_WRITE_BACKENDS = ('sqlite', 'dual', 'postgres')
++VALID_STATES = frozenset([
++    ('sqlite', 'sqlite'),
++    ('sqlite', 'dual'),
++    ('postgres', 'dual'),
++    ('postgres', 'postgres'),
++])
 +
-+    def __init__(self, detail: str):
-+        super().__init__(detail)
-+        self.detail = detail
++DEFAULT_STATE = {'read_backend': 'sqlite', 'write_backend': 'sqlite'}
++STATE_FILENAME = 'huey_migration_state.json'
++BACKFILL_TABLES = ('task', 'schedule', 'kv', 'counter')
 +
 +
-+def validate_state(state: dict) -> None:
-+    pair = (state.get("read_backend"), state.get("write_backend"))
-+    if pair not in ALLOWED_PAIRS:
-+        raise BackendError("invalid_backend_state")
++# --- state file helpers ---------------------------------------------------
++
++def default_sqlite_path():
++    return os.environ.get('HUEY_SQLITE_PATH') or os.path.join('data',
++                                                               'huey.sqlite')
 +
 +
-+def read_state(path: str | os.PathLike | None = None) -> dict:
-+    target = Path(path) if path is not None else state_file_path()
++def resolve_sqlite_path(sqlite_path=None):
++    return sqlite_path or default_sqlite_path()
++
++
++def resolve_state_path(sqlite_path=None, state_path=None):
++    if state_path:
++        return os.path.abspath(state_path)
++    env = os.environ.get('HUEY_STATE_FILE')
++    if env:
++        return os.path.abspath(env)
++    sqlite_abs = os.path.abspath(resolve_sqlite_path(sqlite_path))
++    return os.path.join(os.path.dirname(sqlite_abs), STATE_FILENAME)
++
++
++def default_state():
++    return dict(DEFAULT_STATE)
++
++
++def normalize_state(state):
++    if not isinstance(state, dict):
++        raise ConfigurationError('Invalid migration state: expected a JSON '
++                                 'object.')
++    read_backend = state.get('read_backend')
++    write_backend = state.get('write_backend')
++    if (read_backend, write_backend) not in VALID_STATES:
++        raise ConfigurationError(
++            'Invalid migration state: read_backend=%r, write_backend=%r. '
++            'Allowed states are sqlite/sqlite, sqlite/dual, '
++            'postgres/dual and postgres/postgres.' %
++            (read_backend, write_backend))
++    return {'read_backend': read_backend, 'write_backend': write_backend}
++
++
++def needs_postgres(state):
++    return (state['write_backend'] in ('dual', 'postgres') or
++            state['read_backend'] == 'postgres')
++
++
++def load_state(state_path=None, sqlite_path=None):
++    path = resolve_state_path(sqlite_path, state_path)
++    if not os.path.exists(path):
++        return default_state()
 +    try:
-+        raw = target.read_text(encoding="utf-8")
-+    except FileNotFoundError:
-+        return dict(DEFAULT_STATE)
-+    except OSError as exc:
-+        raise BackendError("backend_state_unreadable") from exc
-+    try:
-+        data = json.loads(raw)
-+    except (ValueError, TypeError) as exc:
-+        raise BackendError("invalid_backend_state") from exc
-+    if not isinstance(data, dict):
-+        raise BackendError("invalid_backend_state")
-+    state = {
-+        "read_backend": data.get("read_backend"),
-+        "write_backend": data.get("write_backend"),
-+    }
-+    validate_state(state)
-+    return state
++        with open(path, 'r', encoding='utf-8') as fh:
++            data = json.load(fh)
++    except (OSError, ValueError) as exc:
++        raise ConfigurationError('Unable to read migration state %s: %s' %
++                                 (path, exc))
++    return normalize_state(data)
 +
 +
-+def write_state(state: dict, path: str | os.PathLike | None = None) -> dict:
-+    """Validate and atomically replace the backend state file."""
-+    validate_state(state)
-+    target = Path(path) if path is not None else state_file_path()
-+    clean = {
-+        "read_backend": state["read_backend"],
-+        "write_backend": state["write_backend"],
-+    }
-+    target.parent.mkdir(parents=True, exist_ok=True)
-+    payload = json.dumps(clean, ensure_ascii=False, separators=(",", ":"))
-+    fd, tmp_name = tempfile.mkstemp(
-+        prefix=target.name + ".", suffix=".tmp", dir=str(target.parent)
-+    )
++def _write_json_atomic(path, obj):
++    path = os.path.abspath(path)
++    dirname = os.path.dirname(path) or '.'
++    if not os.path.isdir(dirname):
++        os.makedirs(dirname, exist_ok=True)
++    fd, tmp = tempfile.mkstemp(prefix='.huey_', suffix='.tmp', dir=dirname)
 +    try:
-+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
-+            handle.write(payload)
-+            handle.flush()
-+            os.fsync(handle.fileno())
-+        os.replace(tmp_name, target)
-+    except Exception:
++        with os.fdopen(fd, 'w', encoding='utf-8') as fh:
++            json.dump(obj, fh, sort_keys=True, separators=(',', ':'))
++            fh.write('\n')
++            fh.flush()
++            os.fsync(fh.fileno())
++        os.replace(tmp, path)
++    except BaseException:
 +        try:
-+            os.unlink(tmp_name)
++            os.unlink(tmp)
 +        except OSError:
 +            pass
 +        raise
-+    return clean
++    return path
 +
 +
-+class Runtime:
-+    """Owns the SQLite store and lazily creates the PostgreSQL store."""
-+
-+    def __init__(self):
-+        self.sqlite = SafeSqliteStore(sqlite_db_url())
-+        self._pg_store: PostgresStore | None = None
-+        self._pg_url: str | None = None
-+        self._pg_lock = threading.Lock()
-+        self._dual_lock = threading.RLock()
-+
-+    def _pg(self) -> PostgresStore:
-+        url = pg_url()
-+        if not url:
-+            raise BackendError("postgres_unavailable")
-+        normalized = normalize_pg_url(url)
-+        with self._pg_lock:
-+            if self._pg_store is None or self._pg_url != normalized:
-+                try:
-+                    store = PostgresStore(normalized)
-+                except Exception as exc:
-+                    raise BackendError("postgres_unavailable") from exc
-+                old = self._pg_store
-+                self._pg_store = store
-+                self._pg_url = normalized
-+                if old is not None:
-+                    try:
-+                        old.close()
-+                    except Exception:
-+                        pass
-+            return self._pg_store
-+
-+    def state(self) -> dict:
-+        return read_state()
-+
-+    def store_for_read(self, backend: str):
-+        if backend == "sqlite":
-+            return self.sqlite
-+        if backend == "postgres":
-+            return self._pg()
-+        raise BackendError("invalid_backend_state")
-+
-+    def read_store(self):
-+        return self.store_for_read(self.state()["read_backend"])
-+
-+    def write_store(self):
-+        state = self.state()
-+        write_backend = state["write_backend"]
-+        if write_backend == "sqlite":
-+            return self.sqlite
-+        pg = self._pg()
-+        if write_backend == "postgres":
-+            return pg
-+        return DualStore(
-+            self.sqlite, pg, primary=state["read_backend"], lock=self._dual_lock
-+        )
-+
-+    def _check_read(self, state: dict) -> None:
-+        backend = state["read_backend"]
-+        store = self.store_for_read(backend)
-+        if backend == "sqlite":
-+            with store.engine.connect() as conn:
-+                conn.execute(text("SELECT 1"))
-+        else:
-+            store.check_available()
-+
-+    def health(self) -> tuple[bool, dict | None, str | None]:
-+        """Return (ok, state, error_detail); never raises."""
-+        try:
-+            state = read_state()
-+        except BackendError as exc:
-+            return False, None, exc.detail
-+        try:
-+            self._check_read(state)
-+        except BackendError as exc:
-+            return False, state, exc.detail
-+        except Exception:
-+            return False, state, "read_backend_unavailable"
-+        return True, state, None
---- a/memberhub\sqlite_v2.py
-+++ b/memberhub\sqlite_v2.py
-@@ -0,0 +1,41 @@
-+"""Concurrency-safe SQLite store used by the v2 runtime.
-+
-+It extends the untouched v1 SqliteStore: identical schema, identical row
-+shape and identical public methods. The only change is that write
-+transactions take the SQLite write lock up front (BEGIN IMMEDIATE) so that
-+parallel writers queue behind the busy timeout instead of failing with
-+"database is locked" when upgrading a read transaction.
-+"""
-+from __future__ import annotations
-+
-+from typing import Any, Callable
-+
-+from .v1_store import SqliteStore, SqliteTx
++def save_state(state, state_path=None, sqlite_path=None):
++    # Validate before touching the filesystem.
++    state = normalize_state(state)
++    path = resolve_state_path(sqlite_path, state_path)
++    return _write_json_atomic(path, state)
 +
 +
-+class SafeSqliteStore(SqliteStore):
-+    backend = "sqlite"
++# --- live migrating storage -----------------------------------------------
 +
-+    def begin_write(self):
-+        """Open a session whose transaction already holds the write lock."""
-+        session = self._Session()
-+        try:
-+            session.connection().exec_driver_sql("BEGIN IMMEDIATE")
-+        except Exception:
-+            session.close()
-+            raise
-+        return session
++class MigratingStorage(BaseStorage):
++    priority = True
 +
-+    def write(self, fn: Callable[[SqliteTx], Any]) -> Any:
-+        session = self.begin_write()
-+        try:
-+            tx = SqliteTx(session)
-+            try:
-+                result = fn(tx)
-+                session.commit()
-+                return result
-+            except Exception:
-+                session.rollback()
-+                raise
-+        finally:
-+            session.close()
---- a/memberhub\v2_models.py
-+++ b/memberhub\v2_models.py
-@@ -0,0 +1,152 @@
-+"""SQLAlchemy models for the v2 PostgreSQL store.
++    def __init__(self, name='huey', sqlite_path=None, pg_dsn=None,
++                 state_path=None, table_prefix='huey', blocking=True,
++                 read_timeout=1, **pg_kwargs):
++        BaseStorage.__init__(self, name)
++        self.sqlite_path = os.path.abspath(resolve_sqlite_path(sqlite_path))
++        self.pg_dsn = (pg_dsn if pg_dsn is not None else
++                       os.environ.get('HUEY_PG_DSN'))
++        self.state_path = resolve_state_path(self.sqlite_path, state_path)
++        self.table_prefix = clean_table_prefix(table_prefix)
++        self.blocking = blocking
++        self.read_timeout = read_timeout
++        self.pg_kwargs = pg_kwargs
++        self._lock = threading.RLock()
++        self._pg = None
++        dirname = os.path.dirname(self.sqlite_path)
++        if dirname and not os.path.isdir(dirname):
++            os.makedirs(dirname, exist_ok=True)
++        self._sqlite = SqliteStorage(name, filename=self.sqlite_path)
 +
-+Typed columns: text ids, integer/bigint cents, DATE for calendar dates and
-+TIMESTAMPTZ (UTC, second precision) for timestamps. Constraint names match v1.
-+"""
-+from __future__ import annotations
++    # -- state/backend selection -------------------------------------------
++    def _get_state(self):
++        return load_state(state_path=self.state_path)
 +
-+from datetime import date, datetime
++    def _pg_storage(self):
++        if self._pg is None:
++            with self._lock:
++                if self._pg is None:
++                    if not self.pg_dsn:
++                        raise ConfigurationError(
++                            'PostgreSQL DSN is required for the current '
++                            'migration state.')
++                    self._pg = PostgresStorage(
++                        self.name, dsn=self.pg_dsn,
++                        table_prefix=self.table_prefix,
++                        blocking=self.blocking,
++                        read_timeout=self.read_timeout,
++                        **self.pg_kwargs)
++        return self._pg
 +
-+from sqlalchemy import (
-+    BigInteger,
-+    CheckConstraint,
-+    Date,
-+    DateTime,
-+    ForeignKeyConstraint,
-+    Index,
-+    Integer,
-+    Text,
-+    text,
-+)
-+from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
++    def _read_backend(self):
++        read_backend = self._get_state()['read_backend']
++        if read_backend == 'sqlite':
++            return self._sqlite
++        return self._pg_storage()
 +
++    def _write_backend(self):
++        return self._get_state()['write_backend']
 +
-+class V2Base(DeclarativeBase):
-+    pass
-+
-+
-+class Member(V2Base):
-+    __tablename__ = "members"
-+    __table_args__ = (
-+        CheckConstraint("tier IN ('silver','gold','platinum')", name="ck_members_tier"),
-+        CheckConstraint("status IN ('active','suspended','closed')", name="ck_members_status"),
-+        CheckConstraint(
-+            "seat_limit >= 1 AND seat_limit <= 500", name="ck_members_seat_limit"
-+        ),
-+    )
-+    id: Mapped[str] = mapped_column(Text, primary_key=True)
-+    name: Mapped[str] = mapped_column(Text, nullable=False)
-+    tier: Mapped[str] = mapped_column(Text, nullable=False)
-+    status: Mapped[str] = mapped_column(Text, nullable=False)
-+    seat_limit: Mapped[int] = mapped_column(Integer, nullable=False)
-+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
-+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
-+    deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
-+
-+
-+class Lease(V2Base):
-+    __tablename__ = "leases"
-+    __table_args__ = (
-+        ForeignKeyConstraint(["member_id"], ["members.id"], name="fk_leases_member"),
-+        CheckConstraint(
-+            "status IN ('active','ended','cancelled')", name="ck_leases_status"
-+        ),
-+        CheckConstraint("unit_count >= 1 AND unit_count <= 100", name="ck_leases_units"),
-+        CheckConstraint(
-+            "billing_day >= 1 AND billing_day <= 28", name="ck_leases_billing_day"
-+        ),
-+        CheckConstraint("daily_rate_cents >= 0", name="ck_leases_rate"),
-+        CheckConstraint("end_date >= start_date", name="ck_leases_dates"),
-+        Index("ix_leases_member", "member_id"),
-+    )
-+    id: Mapped[str] = mapped_column(Text, primary_key=True)
-+    member_id: Mapped[str] = mapped_column(Text, nullable=False)
-+    unit_count: Mapped[int] = mapped_column(Integer, nullable=False)
-+    start_date: Mapped[date] = mapped_column(Date, nullable=False)
-+    end_date: Mapped[date] = mapped_column(Date, nullable=False)
-+    billing_day: Mapped[int] = mapped_column(Integer, nullable=False)
-+    daily_rate_cents: Mapped[int] = mapped_column(Integer, nullable=False)
-+    status: Mapped[str] = mapped_column(Text, nullable=False)
-+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
-+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
-+
-+
-+class Invoice(V2Base):
-+    __tablename__ = "invoices"
-+    __table_args__ = (
-+        ForeignKeyConstraint(["lease_id"], ["leases.id"], name="fk_invoices_lease"),
-+        ForeignKeyConstraint(["member_id"], ["members.id"], name="fk_invoices_member"),
-+        CheckConstraint("status IN ('open','paid','void')", name="ck_invoices_status"),
-+        CheckConstraint("amount_cents >= 0", name="ck_invoices_amount"),
-+        CheckConstraint("subtotal_cents >= 0", name="ck_invoices_subtotal"),
-+        CheckConstraint("discount_cents >= 0", name="ck_invoices_discount"),
-+        CheckConstraint("days >= 1", name="ck_invoices_days"),
-+        CheckConstraint("period_end >= period_start", name="ck_invoices_period"),
-+        Index(
-+            "uq_invoices_live_period",
-+            "lease_id",
-+            "period_start",
-+            "period_end",
-+            unique=True,
-+            postgresql_where=text("deleted_at IS NULL"),
-+        ),
-+        Index(
-+            "uq_invoices_number_live",
-+            "invoice_no",
-+            unique=True,
-+            postgresql_where=text("deleted_at IS NULL"),
-+        ),
-+        Index("ix_invoices_lease", "lease_id"),
-+        Index("ix_invoices_member", "member_id"),
-+    )
-+    id: Mapped[str] = mapped_column(Text, primary_key=True)
-+    invoice_no: Mapped[str] = mapped_column(Text, nullable=False)
-+    lease_id: Mapped[str] = mapped_column(Text, nullable=False)
-+    member_id: Mapped[str] = mapped_column(Text, nullable=False)
-+    period_start: Mapped[date] = mapped_column(Date, nullable=False)
-+    period_end: Mapped[date] = mapped_column(Date, nullable=False)
-+    days: Mapped[int] = mapped_column(Integer, nullable=False)
-+    subtotal_cents: Mapped[int] = mapped_column(BigInteger, nullable=False)
-+    discount_cents: Mapped[int] = mapped_column(BigInteger, nullable=False)
-+    amount_cents: Mapped[int] = mapped_column(BigInteger, nullable=False)
-+    status: Mapped[str] = mapped_column(Text, nullable=False)
-+    issued_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
-+    due_date: Mapped[date] = mapped_column(Date, nullable=False)
-+    paid_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
-+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
-+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
-+    deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
-+
-+
-+class AuditEvent(V2Base):
-+    __tablename__ = "audit_events"
-+    __table_args__ = (Index("ix_audit_entity", "entity_type", "entity_id"),)
-+    id: Mapped[str] = mapped_column(Text, primary_key=True)
-+    entity_type: Mapped[str] = mapped_column(Text, nullable=False)
-+    entity_id: Mapped[str] = mapped_column(Text, nullable=False)
-+    action: Mapped[str] = mapped_column(Text, nullable=False)
-+    actor: Mapped[str] = mapped_column(Text, nullable=False)
-+    payload: Mapped[str] = mapped_column(Text, nullable=False)
-+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
-+
-+
-+class OutboxEvent(V2Base):
-+    __tablename__ = "outbox_events"
-+    __table_args__ = (
-+        Index("uq_outbox_dedupe", "dedupe_key", unique=True),
-+        Index("ix_outbox_aggregate", "aggregate_type", "aggregate_id"),
-+    )
-+    id: Mapped[str] = mapped_column(Text, primary_key=True)
-+    dedupe_key: Mapped[str] = mapped_column(Text, nullable=False)
-+    topic: Mapped[str] = mapped_column(Text, nullable=False)
-+    aggregate_type: Mapped[str] = mapped_column(Text, nullable=False)
-+    aggregate_id: Mapped[str] = mapped_column(Text, nullable=False)
-+    payload: Mapped[str] = mapped_column(Text, nullable=False)
-+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
-+    published_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
-+
-+
-+class Counter(V2Base):
-+    __tablename__ = "counters"
-+    name: Mapped[str] = mapped_column(Text, primary_key=True)
-+    value: Mapped[int] = mapped_column(Integer, nullable=False)
---- a/memberhub\v2_store.py
-+++ b/memberhub\v2_store.py
-@@ -0,0 +1,358 @@
-+"""PostgreSQL persistence for MemberHub v2.
-+
-+Row dicts handed to service.py use the v1 shape: ISO-8601 strings for dates
-+and timestamps, integer cents for money. This module converts to/from the
-+typed PostgreSQL columns. Write transactions lock rows they read (SELECT ...
-+FOR UPDATE) and allocate sequence values with atomic counter UPDATEs, so the
-+unchanged service layer is safe under real parallel requests.
-+"""
-+from __future__ import annotations
-+
-+import time
-+from datetime import date, datetime, timezone
-+from typing import Any, Callable
-+
-+from sqlalchemy import create_engine, select, text, update
-+from sqlalchemy.dialects.postgresql import insert as pg_insert
-+from sqlalchemy.exc import OperationalError
-+from sqlalchemy.orm import Session, sessionmaker
-+
-+from .clock import parse_iso_date, parse_iso_dt
-+from .config import normalize_pg_url
-+from .v2_models import AuditEvent, Counter, Invoice, Lease, Member, OutboxEvent
-+
-+HEAD_REVISION = "0001_v2_schema"
-+TABLE_NAMES = (
-+    "members",
-+    "leases",
-+    "invoices",
-+    "audit_events",
-+    "outbox_events",
-+    "counters",
-+)
-+COUNTER_NAMES = ("member", "lease", "invoice", "audit", "outbox")
-+
-+# Column order is part of the public contract (backfill digest uses it).
-+TABLE_COLUMNS: dict[str, list[str]] = {
-+    "members": [
-+        "id", "name", "tier", "status", "seat_limit",
-+        "created_at", "updated_at", "deleted_at",
-+    ],
-+    "leases": [
-+        "id", "member_id", "unit_count", "start_date", "end_date",
-+        "billing_day", "daily_rate_cents", "status", "created_at", "updated_at",
-+    ],
-+    "invoices": [
-+        "id", "invoice_no", "lease_id", "member_id", "period_start", "period_end",
-+        "days", "subtotal_cents", "discount_cents", "amount_cents", "status",
-+        "issued_at", "due_date", "paid_at", "created_at", "updated_at", "deleted_at",
-+    ],
-+    "audit_events": [
-+        "id", "entity_type", "entity_id", "action", "actor", "payload", "created_at",
-+    ],
-+    "outbox_events": [
-+        "id", "dedupe_key", "topic", "aggregate_type", "aggregate_id", "payload",
-+        "created_at", "published_at",
-+    ],
-+    "counters": ["name", "value"],
-+}
-+TIMESTAMP_COLUMNS: dict[str, frozenset[str]] = {
-+    "members": frozenset({"created_at", "updated_at", "deleted_at"}),
-+    "leases": frozenset({"created_at", "updated_at"}),
-+    "invoices": frozenset(
-+        {"issued_at", "paid_at", "created_at", "updated_at", "deleted_at"}
-+    ),
-+    "audit_events": frozenset({"created_at"}),
-+    "outbox_events": frozenset({"created_at", "published_at"}),
-+}
-+DATE_COLUMNS: dict[str, frozenset[str]] = {
-+    "leases": frozenset({"start_date", "end_date"}),
-+    "invoices": frozenset({"period_start", "period_end", "due_date"}),
-+}
-+
-+
-+def format_ts(value: Any) -> Any:
-+    """Format a datetime (or ISO string) as YYYY-MM-DDTHH:MM:SSZ."""
-+    if value is None:
-+        return None
-+    if isinstance(value, str):
-+        dt = parse_iso_dt(value)
-+    elif isinstance(value, datetime):
-+        dt = value
-+        if dt.tzinfo is None:
-+            dt = dt.replace(tzinfo=timezone.utc)
-+    else:
++    # -- SQLite legacy/typed key handling ----------------------------------
++    def _sqlite_peek(self, key):
++        value = self._sqlite.peek_data(key)
++        if value is EmptyData:
++            value = self._sqlite.peek_data(key.encode('utf8'))
 +        return value
-+    return dt.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
++
++    def _sqlite_pop(self, key):
++        value = self._sqlite.pop_data(key)
++        if value is EmptyData:
++            value = self._sqlite.pop_data(key.encode('utf8'))
++        return value
++
++    def _sqlite_has(self, key):
++        if self._sqlite.has_data_for_key(key):
++            return True
++        return self._sqlite.has_data_for_key(key.encode('utf8'))
++
++    def _sqlite_prepare_key(self, key, table):
++        # SQLite stores some legacy keys as BLOBs while PostgreSQL uses text.
++        # Normalize an existing BLOB row to text before reading/writing so
++        # both databases agree row-for-row.
++        key_bytes = key.encode('utf8')
++        sqlite = self._sqlite
++        with sqlite.db(commit=True) as curs:
++            curs.execute('select 1 from %s where queue = ? and key = ?' %
++                         table, (self.name, key_bytes))
++            has_blob = curs.fetchone() is not None
++            curs.execute('select 1 from %s where queue = ? and key = ?' %
++                         table, (self.name, key))
++            has_text = curs.fetchone() is not None
++            if has_blob:
++                if has_text:
++                    curs.execute('delete from %s where queue = ? '
++                                 'and key = ?' % table,
++                                 (self.name, key_bytes))
++                else:
++                    curs.execute('update %s set key = ? where queue = ? '
++                                 'and key = ?' % table,
++                                 (key, self.name, key_bytes))
++
++    def _sqlite_prepare_kv(self, key):
++        self._sqlite_prepare_key(key, 'kv')
++
++    def _sqlite_prepare_counter(self, key):
++        self._sqlite_prepare_key(key, 'counter')
++
++    def _compare(self, operation, sqlite_value, pg_value):
++        def norm(value):
++            if isinstance(value, EmptyData):
++                return EmptyData
++            if isinstance(value, (bytes, bytearray, memoryview)):
++                return to_bytes(value)
++            if isinstance(value, (list, tuple)):
++                return [norm(item) for item in value]
++            return value
++        a, b = norm(sqlite_value), norm(pg_value)
++        if a != b:
++            raise ConfigurationError(
++                'Dual-write mismatch during %s: sqlite=%r, postgres=%r' %
++                (operation, a, b))
++        return a
++
++    # -- read (GET-like) operations -----------------------------------------
++    def queue_size(self):
++        return self._read_backend().queue_size()
++
++    def enqueued_items(self, limit=None):
++        return self._read_backend().enqueued_items(limit)
++
++    def schedule_size(self):
++        return self._read_backend().schedule_size()
++
++    def scheduled_items(self, limit=None):
++        return self._read_backend().scheduled_items(limit)
++
++    def peek_data(self, key):
++        key = key_text(key)
++        backend = self._read_backend()
++        if backend is self._sqlite:
++            return self._sqlite_peek(key)
++        return backend.peek_data(key)
++
++    def peek_many(self, keys):
++        original = list(keys)
++        text_keys = [key_text(k) for k in original]
++        backend = self._read_backend()
++        if backend is self._sqlite:
++            values = [self._sqlite_peek(k) for k in text_keys]
++        else:
++            result = backend.peek_many(text_keys)
++            values = list(result)
++        return PeekManyResult(original, values)
++
++    def has_data_for_key(self, key):
++        key = key_text(key)
++        backend = self._read_backend()
++        if backend is self._sqlite:
++            return self._sqlite_has(key)
++        return backend.has_data_for_key(key)
++
++    def result_store_size(self):
++        return self._read_backend().result_store_size()
++
++    def result_items(self):
++        return self._read_backend().result_items()
++
++    def wait_result(self, key, timeout=None, backoff=1.15, max_delay=1.0):
++        deadline = None if timeout is None else time.monotonic() + timeout
++        delay = 0.05
++        while True:
++            if self.has_data_for_key(key):
++                return True
++            if deadline is not None and time.monotonic() >= deadline:
++                return False
++            time.sleep(min(delay, max_delay))
++            delay *= backoff
++
++    # -- mutations ----------------------------------------------------------
++    def enqueue(self, data, priority=None):
++        write = self._write_backend()
++        if write == 'sqlite':
++            with self._lock:
++                self._sqlite.enqueue(data, priority)
++        elif write == 'postgres':
++            with self._lock:
++                self._pg_storage().enqueue(data, priority)
++        else:
++            with self._lock:
++                self._dual_enqueue(data, priority)
++
++    def _dual_enqueue(self, data, priority=None):
++        data = to_bytes(data)
++        priority = 0 if priority is None else priority
++        sqlite = self._sqlite
++        pg = self._pg_storage()
++        p = pg.table_prefix
++        with sqlite.db(commit=False) as curs:
++            curs.execute('select coalesce(max(id), 0) + 1 from task')
++            sqlite_next = int(curs.fetchone()[0])
++        with pg.db(commit=False) as curs:
++            curs.execute('select nextval(%s)', ('%s_task_id_seq' % p,))
++            seq_candidate = int(curs.fetchone()[0])
++            curs.execute('select coalesce(max(id), 0) + 1 from %s_task' % p)
++            pg_next = int(curs.fetchone()[0])
++        new_id = max(sqlite_next, seq_candidate, pg_next)
++        with sqlite.db(commit=True) as curs:
++            curs.execute(
++                'insert into task (id, queue, data, priority) '
++                'values (?, ?, ?, ?)',
++                (new_id, self.name, sqlite.to_blob(data), priority))
++        with pg.db(commit=True) as curs:
++            curs.execute(
++                'insert into %s_task (id, queue, data, priority) '
++                'values (%%s, %%s, %%s, %%s)' % p,
++                (new_id, self.name, data, priority))
++            curs.execute('select setval(%s, %s, true)',
++                         ('%s_task_id_seq' % p, new_id))
++            curs.execute('select pg_notify(%s, %s)',
++                         (pg._channel_name(), ''))
++
++    def add_to_schedule(self, data, ts):
++        write = self._write_backend()
++        if write == 'sqlite':
++            with self._lock:
++                self._sqlite.add_to_schedule(data, ts)
++        elif write == 'postgres':
++            with self._lock:
++                self._pg_storage().add_to_schedule(data, ts)
++        else:
++            with self._lock:
++                self._dual_add_to_schedule(data, ts)
++
++    def _dual_add_to_schedule(self, data, ts):
++        data = to_bytes(data)
++        timestamp = ts.timestamp()
++        sqlite = self._sqlite
++        pg = self._pg_storage()
++        p = pg.table_prefix
++        with sqlite.db(commit=False) as curs:
++            curs.execute('select coalesce(max(id), 0) + 1 from schedule')
++            sqlite_next = int(curs.fetchone()[0])
++        with pg.db(commit=False) as curs:
++            curs.execute('select nextval(%s)', ('%s_schedule_id_seq' % p,))
++            seq_candidate = int(curs.fetchone()[0])
++            curs.execute('select coalesce(max(id), 0) + 1 from '
++                         '%s_schedule' % p)
++            pg_next = int(curs.fetchone()[0])
++        new_id = max(sqlite_next, seq_candidate, pg_next)
++        with sqlite.db(commit=True) as curs:
++            curs.execute(
++                'insert into schedule (id, queue, data, timestamp) '
++                'values (?, ?, ?, ?)',
++                (new_id, self.name, sqlite.to_blob(data), timestamp))
++        with pg.db(commit=True) as curs:
++            curs.execute(
++                'insert into %s_schedule (id, queue, data, timestamp) '
++                'values (%%s, %%s, %%s, %%s)' % p,
++                (new_id, self.name, data, timestamp))
++            curs.execute('select setval(%s, %s, true)',
++                         ('%s_schedule_id_seq' % p, new_id))
++
++    def put_data(self, key, value, is_result=False):
++        key = key_text(key)
++        value = to_bytes(value)
++        write = self._write_backend()
++        if write == 'sqlite':
++            with self._lock:
++                self._sqlite_prepare_kv(key)
++                self._sqlite.put_data(key, value, is_result=is_result)
++        elif write == 'postgres':
++            with self._lock:
++                self._pg_storage().put_data(key, value, is_result=is_result)
++        else:
++            with self._lock:
++                self._sqlite_prepare_kv(key)
++                self._sqlite.put_data(key, value, is_result=is_result)
++                self._pg_storage().put_data(key, value, is_result=is_result)
++
++    def pop_data(self, key):
++        key = key_text(key)
++        write = self._write_backend()
++        if write == 'sqlite':
++            with self._lock:
++                self._sqlite_prepare_kv(key)
++                return self._sqlite.pop_data(key)
++        if write == 'postgres':
++            with self._lock:
++                return self._pg_storage().pop_data(key)
++        with self._lock:
++            self._sqlite_prepare_kv(key)
++            sqlite_value = self._sqlite.pop_data(key)
++            pg_value = self._pg_storage().pop_data(key)
++        return self._compare('pop_data', sqlite_value, pg_value)
++
++    def delete_data(self, key):
++        key = key_text(key)
++        write = self._write_backend()
++        if write == 'sqlite':
++            with self._lock:
++                self._sqlite_prepare_kv(key)
++                return self._sqlite.delete_data(key)
++        if write == 'postgres':
++            with self._lock:
++                return self._pg_storage().delete_data(key)
++        with self._lock:
++            self._sqlite_prepare_kv(key)
++            sqlite_value = self._sqlite.delete_data(key)
++            pg_value = self._pg_storage().delete_data(key)
++        return self._compare('delete_data', sqlite_value, pg_value)
++
++    def put_if_empty(self, key, value):
++        key = key_text(key)
++        value = to_bytes(value)
++        write = self._write_backend()
++        if write == 'sqlite':
++            with self._lock:
++                self._sqlite_prepare_kv(key)
++                return self._sqlite.put_if_empty(key, value)
++        if write == 'postgres':
++            with self._lock:
++                return self._pg_storage().put_if_empty(key, value)
++        with self._lock:
++            self._sqlite_prepare_kv(key)
++            sqlite_value = self._sqlite.put_if_empty(key, value)
++            pg_value = self._pg_storage().put_if_empty(key, value)
++        return self._compare('put_if_empty', sqlite_value, pg_value)
++
++    def dequeue(self):
++        write = self._write_backend()
++        if write == 'sqlite':
++            with self._lock:
++                return self._sqlite.dequeue()
++        if write == 'postgres':
++            with self._lock:
++                pg = self._pg_storage()
++            return pg.dequeue()
++        # Dual write: dequeue from both sides and compare.
++        listener = None
++        deadline = None
++        while True:
++            with self._lock:
++                sqlite_value = self._sqlite.dequeue()
++                pg = self._pg_storage()
++                pg_value = pg._dequeue_once()
++            if sqlite_value is not None or pg_value is not None:
++                return self._compare('dequeue', sqlite_value, pg_value)
++            if not self.blocking:
++                return None
++            if listener is None:
++                timeout = (0 if self.read_timeout is None else
++                           max(0.0, float(self.read_timeout)))
++                if timeout <= 0:
++                    return None
++                listener = pg._get_listener()
++                deadline = time.monotonic() + timeout
++            remaining = deadline - time.monotonic()
++            if remaining <= 0:
++                return None
++            notified = pg._wait_notify(listener, remaining)
++            if not notified and time.monotonic() >= deadline:
++                return None
++
++    def read_schedule(self, ts):
++        write = self._write_backend()
++        if write == 'sqlite':
++            with self._lock:
++                return self._sqlite.read_schedule(ts)
++        if write == 'postgres':
++            with self._lock:
++                return self._pg_storage().read_schedule(ts)
++        with self._lock:
++            sqlite_items = self._sqlite.read_schedule(ts)
++            pg_items = self._pg_storage().read_schedule(ts)
++        normalized_sqlite = sorted(to_bytes(x) for x in sqlite_items)
++        normalized_pg = sorted(to_bytes(x) for x in pg_items)
++        if normalized_sqlite != normalized_pg:
++            raise ConfigurationError(
++                'Dual-write mismatch during read_schedule: sqlite=%r, '
++                'postgres=%r' % (sqlite_items, pg_items))
++        return pg_items
++
++    def incr(self, key, amount=1):
++        key = key_text(key)
++        write = self._write_backend()
++        if write == 'sqlite':
++            with self._lock:
++                self._sqlite_prepare_counter(key)
++                return self._sqlite.incr(key, amount)
++        if write == 'postgres':
++            with self._lock:
++                return self._pg_storage().incr(key, amount)
++        with self._lock:
++            self._sqlite_prepare_counter(key)
++            sqlite_value = self._sqlite.incr(key, amount)
++            pg_value = self._pg_storage().incr(key, amount)
++        return self._compare('incr', sqlite_value, pg_value)
++
++    def delete_counter(self, key):
++        key = key_text(key)
++        write = self._write_backend()
++        if write == 'sqlite':
++            with self._lock:
++                self._sqlite_prepare_counter(key)
++                self._sqlite.delete_counter(key)
++        elif write == 'postgres':
++            with self._lock:
++                self._pg_storage().delete_counter(key)
++        else:
++            with self._lock:
++                self._sqlite_prepare_counter(key)
++                self._sqlite.delete_counter(key)
++                self._pg_storage().delete_counter(key)
++
++    def _flush(self, method):
++        write = self._write_backend()
++        with self._lock:
++            if write in ('sqlite', 'dual'):
++                getattr(self._sqlite, method)()
++            if write in ('postgres', 'dual'):
++                getattr(self._pg_storage(), method)()
++
++    def flush_queue(self):
++        self._flush('flush_queue')
++
++    def flush_schedule(self):
++        self._flush('flush_schedule')
++
++    def flush_results(self):
++        self._flush('flush_results')
++
++    def flush_counters(self):
++        self._flush('flush_counters')
++
++    def flush_all(self):
++        write = self._write_backend()
++        with self._lock:
++            if write in ('sqlite', 'dual'):
++                self._sqlite.flush_all()
++            if write in ('postgres', 'dual'):
++                self._pg_storage().flush_all()
++
++    def close(self):
++        closed = False
++        with self._lock:
++            try:
++                closed = bool(self._sqlite.close()) or closed
++            except Exception:
++                pass
++            if self._pg is not None:
++                try:
++                    closed = bool(self._pg.close()) or closed
++                except Exception:
++                    pass
++                self._pg = None
++        return closed
 +
 +
-+def format_date(value: Any) -> Any:
-+    if value is None:
-+        return None
-+    if isinstance(value, datetime):
-+        return value.date().isoformat()
-+    if isinstance(value, date):
-+        return value.isoformat()
-+    return parse_iso_date(str(value)).isoformat()
++def open_storage(name='huey', sqlite_path=None, pg_dsn=None, state_path=None,
++                 table_prefix='huey', blocking=True, read_timeout=1,
++                 **pg_kwargs):
++    """Return a live storage that follows the migration state file."""
++    if state_path is None:
++        state_path = pg_kwargs.pop('state', None)
++    else:
++        pg_kwargs.pop('state', None)
++    sqlite_path = resolve_sqlite_path(sqlite_path)
++    if pg_dsn is None:
++        pg_dsn = os.environ.get('HUEY_PG_DSN')
++    return MigratingStorage(
++        name=name, sqlite_path=sqlite_path, pg_dsn=pg_dsn,
++        state_path=state_path, table_prefix=table_prefix,
++        blocking=blocking, read_timeout=read_timeout, **pg_kwargs)
 +
 +
-+def to_db_value(table: str, column: str, value: Any) -> Any:
-+    if value is None:
-+        return None
-+    if column in TIMESTAMP_COLUMNS.get(table, ()):
-+        return parse_iso_dt(value) if isinstance(value, str) else value
-+    if column in DATE_COLUMNS.get(table, ()):
-+        return parse_iso_date(value) if isinstance(value, str) else value
-+    return value
++# --- backfill -------------------------------------------------------------
++
++def _as_text(value):
++    if isinstance(value, str):
++        return value
++    if isinstance(value, (bytes, bytearray, memoryview)):
++        if isinstance(value, memoryview):
++            value = value.tobytes()
++        elif isinstance(value, bytearray):
++            value = bytes(value)
++        return value.decode('utf8')
++    return str(value)
 +
 +
-+def to_db_row(table: str, row: dict) -> dict:
++def _sqlite_row_for_pg(table, row):
++    if table == 'task':
++        return (int(row[0]), _as_text(row[1]), to_bytes(row[2]),
++                float(row[3]))
++    if table == 'schedule':
++        return (int(row[0]), _as_text(row[1]), to_bytes(row[2]),
++                float(row[3]))
++    if table == 'kv':
++        return (_as_text(row[0]), _as_text(row[1]), to_bytes(row[2]))
++    if table == 'counter':
++        return (_as_text(row[0]), _as_text(row[1]), int(row[2]))
++    raise ValueError('unknown table %r' % table)
++
++
++def _sqlite_select(table):
++    if table == 'task':
++        return 'select id, queue, data, priority from task'
++    if table == 'schedule':
++        return 'select id, queue, data, timestamp from schedule'
++    if table == 'kv':
++        return 'select queue, key, value from kv'
++    if table == 'counter':
++        return 'select queue, key, value from counter'
++    raise ValueError('unknown table %r' % table)
++
++
++def digest_rows(table, rows):
++    objects = []
++    if table == 'task':
++        for id_, queue, data, priority in rows:
++            objects.append({
++                'id': int(id_), 'queue': _as_text(queue),
++                'data': to_bytes(data).hex(),
++                'priority': float(priority)})
++        objects.sort(key=lambda o: o['id'])
++    elif table == 'schedule':
++        for id_, queue, data, timestamp in rows:
++            objects.append({
++                'id': int(id_), 'queue': _as_text(queue),
++                'data': to_bytes(data).hex(),
++                'timestamp': float(timestamp)})
++        objects.sort(key=lambda o: o['id'])
++    elif table == 'kv':
++        for queue, key, value in rows:
++            objects.append({
++                'queue': _as_text(queue), 'key': _as_text(key),
++                'value': to_bytes(value).hex()})
++        objects.sort(key=lambda o: (o['queue'], o['key']))
++    elif table == 'counter':
++        for queue, key, value in rows:
++            objects.append({
++                'queue': _as_text(queue), 'key': _as_text(key),
++                'value': int(value)})
++        objects.sort(key=lambda o: (o['queue'], o['key']))
++    else:
++        raise ValueError('unknown table %r' % table)
++    lines = [json.dumps(obj, sort_keys=True, separators=(',', ':'),
++                        ensure_ascii=False) for obj in objects]
++    payload = '\n'.join(lines)
++    if lines:
++        payload += '\n'
++    return hashlib.sha256(payload.encode('utf-8')).hexdigest()
++
++
++def _pg_select(table, prefix):
++    if table == 'task':
++        return 'select id, queue, data, priority from %s_task' % prefix
++    if table == 'schedule':
++        return 'select id, queue, data, timestamp from %s_schedule' % prefix
++    if table == 'kv':
++        return 'select queue, key, value from %s_kv' % prefix
++    if table == 'counter':
++        return 'select queue, key, value from %s_counter' % prefix
++    raise ValueError('unknown table %r' % table)
++
++
++def _connect_sqlite_readonly(path):
++    # Prefer a read-only URI so the source database is never modified. Some
++    # WAL databases require write access for their sidecar files; fall back
++    # to a normal connection (we only ever SELECT from it).
++    try:
++        uri = pathlib.Path(path).as_uri() + '?mode=ro'
++        conn = sqlite3.connect(uri, uri=True)
++        conn.execute('select 1').fetchone()
++        return conn
++    except sqlite3.Error:
++        conn = sqlite3.connect(path)
++        return conn
++
++
++def _advance_sequence(curs, sequence, table):
++    curs.execute('select coalesce(max(id), 0) from %s' % table)
++    max_id = int(curs.fetchone()[0])
++    if max_id <= 0:
++        return
++    curs.execute('select last_value, is_called from %s' % sequence)
++    last_value, is_called = curs.fetchone()
++    if (not is_called) or int(last_value) < max_id:
++        curs.execute('select setval(%s, %s, true)', (sequence, max_id))
++
++
++def run_backfill(sqlite_path=None, pg_dsn=None, table_prefix=None,
++                 report_path=None):
++    """Backfill SQLite into PostgreSQL, returning (exit_code, report)."""
++    sqlite_path = resolve_sqlite_path(sqlite_path)
++    sqlite_abs = os.path.abspath(sqlite_path)
++    if not os.path.isfile(sqlite_abs):
++        raise ConfigurationError('SQLite database not found: %s' %
++                                 sqlite_abs)
++    if pg_dsn is None:
++        pg_dsn = os.environ.get('HUEY_PG_DSN')
++    if not pg_dsn:
++        raise ConfigurationError(
++            'PostgreSQL DSN is required for backfill ('
++            'pass --pg-dsn or set HUEY_PG_DSN).')
++    if psycopg is None:
++        raise ConfigurationError('"psycopg" python module not found, cannot '
++                                 'run backfill.')
++    if table_prefix is None:
++        table_prefix = os.environ.get('HUEY_TABLE_PREFIX') or 'huey'
++    prefix = clean_table_prefix(table_prefix)
++    if report_path is None:
++        report_path = os.environ.get('HUEY_BACKFILL_REPORT')
++    if not report_path:
++        report_path = os.path.join(os.path.dirname(sqlite_abs),
++                                   'huey_backfill_report.json')
++    report_path = os.path.abspath(report_path)
++
++    sqlite_conn = _connect_sqlite_readonly(sqlite_abs)
++    pg_conn = None
++    source_rows = {}
++    target_rows = {}
++    before_counts = {}
++    try:
++        for table in BACKFILL_TABLES:
++            source_rows[table] = sqlite_conn.execute(
++                _sqlite_select(table)).fetchall()
++
++        pg_conn = psycopg.connect(pg_dsn)
++        with pg_conn.cursor() as curs:
++            curs.execute('select pg_advisory_xact_lock('
++                         'hashtext(%s)::bigint)',
++                         (prefix + ':huey_schema',))
++            for sql in postgres_table_ddl(prefix):
++                curs.execute(sql)
++        pg_conn.commit()
++
++        with pg_conn.cursor() as curs:
++            for table in BACKFILL_TABLES:
++                curs.execute('select count(*) from %s_%s' % (prefix, table))
++                before_counts[table] = int(curs.fetchone()[0])
++        pg_conn.rollback()
++
++        insert_sql = {
++            'task': ('insert into %s_task (id, queue, data, priority) '
++                     'values (%%s, %%s, %%s, %%s) '
++                     'on conflict (id) do nothing') % prefix,
++            'schedule': ('insert into %s_schedule '
++                         '(id, queue, data, timestamp) '
++                         'values (%%s, %%s, %%s, %%s) '
++                         'on conflict (id) do nothing') % prefix,
++            'kv': ('insert into %s_kv (queue, key, value) '
++                   'values (%%s, %%s, %%s) '
++                   'on conflict (queue, key) do nothing') % prefix,
++            'counter': ('insert into %s_counter (queue, key, value) '
++                        'values (%%s, %%s, %%s) '
++                        'on conflict (queue, key) do update set '
++                        'value = greatest(%s_counter.value, '
++                        'excluded.value)') % (prefix, prefix),
++        }
++        with pg_conn.cursor() as curs:
++            for table in BACKFILL_TABLES:
++                rows = [_sqlite_row_for_pg(table, row)
++                        for row in source_rows[table]]
++                if rows:
++                    curs.executemany(insert_sql[table], rows)
++            _advance_sequence(curs, '%s_task_id_seq' % prefix,
++                              '%s_task' % prefix)
++            _advance_sequence(curs, '%s_schedule_id_seq' % prefix,
++                              '%s_schedule' % prefix)
++        pg_conn.commit()
++
++        with pg_conn.cursor() as curs:
++            for table in BACKFILL_TABLES:
++                curs.execute(_pg_select(table, prefix))
++                target_rows[table] = curs.fetchall()
++        pg_conn.rollback()
++    finally:
++        try:
++            sqlite_conn.close()
++        except Exception:
++            pass
++        if pg_conn is not None:
++            try:
++                pg_conn.close()
++            except Exception:
++                pass
++
++    tables_report = {}
++    all_ok = True
++    for table in BACKFILL_TABLES:
++        source = source_rows[table]
++        target = target_rows[table]
++        source_sha = digest_rows(table, source)
++        target_sha = digest_rows(table, target)
++        ok = (len(source) == len(target) and source_sha == target_sha)
++        all_ok = all_ok and ok
++        tables_report[table] = {
++            'source_count': len(source),
++            'target_count': len(target),
++            'source_sha256': source_sha,
++            'target_sha256': target_sha,
++            'inserted_this_run': len(target) - before_counts[table],
++            'ok': ok,
++        }
++    report = {
++        'status': 'ok' if all_ok else 'mismatch',
++        'sqlite': sqlite_abs,
++        'table_prefix': prefix,
++        'tables': tables_report,
++    }
++    _write_json_atomic(report_path, report)
++    return (0 if all_ok else 1), report
++
++
++def backfill(sqlite_path=None, pg_dsn=None, table_prefix=None,
++             report_path=None):
++    return run_backfill(sqlite_path=sqlite_path, pg_dsn=pg_dsn,
++                        table_prefix=table_prefix, report_path=report_path)
++
++
++# --- cutover/status helpers ----------------------------------------------
++
++def cutover_state(read_backend, write_backend, state_path=None, pg_dsn=None):
++    state = normalize_state({'read_backend': read_backend,
++                             'write_backend': write_backend})
++    if needs_postgres(state):
++        if pg_dsn is None:
++            pg_dsn = os.environ.get('HUEY_PG_DSN')
++        if not pg_dsn:
++            raise ConfigurationError(
++                'PostgreSQL DSN is required for migration state '
++                '%s/%s (pass --pg-dsn or set HUEY_PG_DSN).' %
++                (state['read_backend'], state['write_backend']))
++    save_state(state, state_path=state_path)
++    return state
++
++
++# --- CLI ------------------------------------------------------------------
++
++def _error(message):
++    print(message, file=sys.stderr)
++    print(json.dumps({'status': 'error', 'error': message},
++                     sort_keys=True), flush=True)
++    return 2
++
++
++def _summary(report):
++    tables = {}
++    for table, data in report['tables'].items():
++        tables[table] = {
++            'source_count': data['source_count'],
++            'target_count': data['target_count'],
++            'inserted_this_run': data['inserted_this_run'],
++            'ok': data['ok'],
++        }
 +    return {
-+        column: to_db_value(table, column, value)
-+        for column, value in row.items()
++        'status': report['status'],
++        'sqlite': report['sqlite'],
++        'table_prefix': report['table_prefix'],
++        'tables': tables,
 +    }
 +
 +
-+def _row(model, table: str, obj) -> dict:
-+    out: dict = {}
-+    for column in TABLE_COLUMNS[table]:
-+        value = getattr(obj, column)
-+        if column in TIMESTAMP_COLUMNS.get(table, ()):
-+            value = format_ts(value)
-+        elif column in DATE_COLUMNS.get(table, ()):
-+            value = format_date(value)
-+        out[column] = value
-+    return out
++def _cmd_backfill(args):
++    try:
++        code, report = run_backfill(
++            sqlite_path=args.sqlite, pg_dsn=args.pg_dsn,
++            table_prefix=args.table_prefix, report_path=args.report)
++    except ConfigurationError as exc:
++        return _error(str(exc))
++    except Exception as exc:
++        return _error('%s: %s' % (type(exc).__name__, exc))
++    print(json.dumps(_summary(report), sort_keys=True,
++                     separators=(',', ':')), flush=True)
++    return code
 +
 +
-+def member_row(m: Member) -> dict:
-+    return _row(Member, "members", m)
++def _cmd_cutover(args):
++    try:
++        state = cutover_state(args.read_backend, args.write_backend,
++                              state_path=args.state, pg_dsn=args.pg_dsn)
++    except ConfigurationError as exc:
++        return _error(str(exc))
++    print(json.dumps(state, sort_keys=True, separators=(',', ':')),
++          flush=True)
++    return 0
 +
 +
-+def lease_row(l: Lease) -> dict:
-+    return _row(Lease, "leases", l)
++def _cmd_status(args):
++    try:
++        state = load_state(state_path=args.state)
++    except ConfigurationError as exc:
++        return _error(str(exc))
++    print(json.dumps(state, sort_keys=True, separators=(',', ':')),
++          flush=True)
++    return 0
 +
 +
-+def invoice_row(i: Invoice) -> dict:
-+    return _row(Invoice, "invoices", i)
++def build_parser():
++    parser = argparse.ArgumentParser(
++        prog='python -m huey.migration',
++        description='Huey SQLite -> PostgreSQL migration tooling.')
++    commands = parser.add_subparsers(dest='command')
++
++    backfill_parser = commands.add_parser(
++        'backfill', help='Copy SQLite queue data into PostgreSQL.')
++    backfill_parser.add_argument('--sqlite', default=None,
++                                 help='Path to the SQLite queue database.')
++    backfill_parser.add_argument('--pg-dsn', default=None,
++                                 help='PostgreSQL DSN.')
++    backfill_parser.add_argument('--table-prefix', default=None,
++                                 help='PostgreSQL table prefix.')
++    backfill_parser.add_argument('--report', default=None,
++                                 help='Path for the JSON backfill report.')
++    backfill_parser.set_defaults(func=_cmd_backfill)
++
++    cutover_parser = commands.add_parser(
++        'cutover', help='Atomically update the migration state file.')
++    cutover_parser.add_argument('--read', dest='read_backend',
++                                required=True, choices=VALID_READ_BACKENDS)
++    cutover_parser.add_argument('--write', dest='write_backend',
++                                required=True, choices=VALID_WRITE_BACKENDS)
++    cutover_parser.add_argument('--state', default=None,
++                                help='Path to the migration state file.')
++    cutover_parser.add_argument('--pg-dsn', default=None,
++                                help='PostgreSQL DSN (or HUEY_PG_DSN).')
++    cutover_parser.set_defaults(func=_cmd_cutover)
++
++    status_parser = commands.add_parser(
++        'status', help='Print the current migration state.')
++    status_parser.add_argument('--state', default=None,
++                               help='Path to the migration state file.')
++    status_parser.set_defaults(func=_cmd_status)
++    return parser
 +
 +
-+def audit_row(a: AuditEvent) -> dict:
-+    return _row(AuditEvent, "audit_events", a)
++def main(argv=None):
++    parser = build_parser()
++    args = parser.parse_args(argv)
++    func = getattr(args, 'func', None)
++    if func is None:
++        parser.print_help(sys.stderr)
++        return 2
++    return func(args)
 +
 +
-+def outbox_row(o: OutboxEvent) -> dict:
-+    return _row(OutboxEvent, "outbox_events", o)
++if __name__ == '__main__':
++    sys.exit(main())
+--- a/huey\storage.py
++++ b/huey\storage.py
+@@ -16,6 +16,7 @@
+ import threading
+ import time
+ import warnings
++import weakref
+ 
+ try:
+     from redis import ConnectionPool
+@@ -27,6 +28,11 @@
+     from redis.exceptions import TimeoutError
+ except ImportError:
+     ConnectionPool = Redis = ConnectionError = TimeoutError = None
++
++try:
++    import psycopg
++except ImportError:
++    psycopg = None
+ 
+ from huey.constants import EmptyData
+ from huey.exceptions import ConfigurationError
+@@ -1021,6 +1027,523 @@
+         self.sql('delete from counter where queue=?', (self.name,), True)
+ 
+ 
++
++# --- PostgreSQL storage backend -------------------------------------------
++
++POSTGRES_PREFIX_RE = re.compile(r'[^A-Za-z0-9_]')
 +
 +
-+class PgTx:
-+    """One PostgreSQL transaction exposing the same interface as SqliteTx."""
-+
-+    def __init__(self, session: Session, for_update: bool = True):
-+        self.s = session
-+        self.for_update = for_update
-+
-+    # ---- sequence allocation (atomic, concurrency-safe) ----
-+    def _ensure_counter(self, name: str) -> None:
-+        stmt = pg_insert(Counter).values(name=name, value=0).on_conflict_do_nothing(
-+            index_elements=["name"]
-+        )
-+        self.s.execute(stmt)
-+
-+    def next_seq(self, name: str) -> int:
-+        self._ensure_counter(name)
-+        stmt = (
-+            update(Counter)
-+            .where(Counter.name == name)
-+            .values(value=Counter.value + 1)
-+            .returning(Counter.value)
-+        )
-+        value = self.s.execute(stmt).scalar_one()
-+        return int(value)
-+
-+    def peek_seq(self, name: str) -> int:
-+        """Current counter value, locking the row when in a write tx."""
-+        stmt = select(Counter.value).where(Counter.name == name)
-+        if self.for_update:
-+            stmt = stmt.with_for_update()
-+        value = self.s.execute(stmt).scalar_one_or_none()
-+        if value is None:
-+            self._ensure_counter(name)
-+            value = self.s.execute(stmt).scalar_one()
-+        return int(value)
-+
-+    def set_seq(self, name: str, value: int) -> None:
-+        self._ensure_counter(name)
-+        self.s.execute(
-+            update(Counter).where(Counter.name == name).values(value=int(value))
-+        )
-+
-+    # ---- reads ----
-+    def _first(self, model, *criteria):
-+        stmt = select(model).where(*criteria)
-+        if self.for_update:
-+            stmt = stmt.with_for_update()
-+        return self.s.execute(stmt).scalars().first()
-+
-+    def _all(self, model, *criteria):
-+        stmt = select(model).where(*criteria)
-+        return self.s.execute(stmt).scalars().all()
-+
-+    def get_member(self, member_id: str) -> dict | None:
-+        m = self._first(Member, Member.id == member_id, Member.deleted_at.is_(None))
-+        return member_row(m) if m is not None else None
-+
-+    def get_lease(self, lease_id: str) -> dict | None:
-+        l = self._first(Lease, Lease.id == lease_id)
-+        return lease_row(l) if l is not None else None
-+
-+    def get_invoice(self, invoice_id: str) -> dict | None:
-+        i = self._first(Invoice, Invoice.id == invoice_id, Invoice.deleted_at.is_(None))
-+        return invoice_row(i) if i is not None else None
-+
-+    def get_invoice_by_period(
-+        self, lease_id: str, period_start: str, period_end: str
-+    ) -> dict | None:
-+        i = self._first(
-+            Invoice,
-+            Invoice.lease_id == lease_id,
-+            Invoice.period_start == parse_iso_date(period_start),
-+            Invoice.period_end == parse_iso_date(period_end),
-+            Invoice.deleted_at.is_(None),
-+        )
-+        return invoice_row(i) if i is not None else None
-+
-+    def active_leases_for_member(self, member_id: str) -> list[dict]:
-+        rows = self._all(Lease, Lease.member_id == member_id, Lease.status == "active")
-+        return [lease_row(l) for l in rows]
-+
-+    def invoices_for_lease(self, lease_id: str) -> list[dict]:
-+        rows = self._all(
-+            Invoice, Invoice.lease_id == lease_id, Invoice.deleted_at.is_(None)
-+        )
-+        return [invoice_row(i) for i in rows]
-+
-+    def overlapping_active_leases(
-+        self, member_id: str, start_date: str, end_date: str
-+    ) -> list[dict]:
-+        rows = self._all(
-+            Lease,
-+            Lease.member_id == member_id,
-+            Lease.status == "active",
-+            Lease.start_date <= parse_iso_date(end_date),
-+            Lease.end_date >= parse_iso_date(start_date),
-+        )
-+        return [lease_row(l) for l in rows]
-+
-+    # ---- writes ----
-+    def insert_member(self, row: dict) -> None:
-+        self.s.add(Member(**to_db_row("members", row)))
-+
-+    def insert_lease(self, row: dict) -> None:
-+        self.s.add(Lease(**to_db_row("leases", row)))
-+
-+    def insert_invoice(self, row: dict) -> None:
-+        self.s.add(Invoice(**to_db_row("invoices", row)))
-+
-+    def insert_audit(self, row: dict) -> None:
-+        self.s.add(AuditEvent(**to_db_row("audit_events", row)))
-+
-+    def insert_outbox(self, row: dict) -> None:
-+        self.s.add(OutboxEvent(**to_db_row("outbox_events", row)))
-+
-+    def _update(self, model, table: str, key: str, key_value: str, changes: dict) -> None:
-+        obj = self.s.get(model, key_value)
-+        if obj is None:
-+            raise LookupError(f"{table} {key_value} not found")
-+        for column, value in to_db_row(table, changes).items():
-+            setattr(obj, column, value)
-+        self.s.flush()
-+
-+    def update_member(self, member_id: str, changes: dict) -> None:
-+        self._update(Member, "members", "id", member_id, changes)
-+
-+    def update_lease(self, lease_id: str, changes: dict) -> None:
-+        self._update(Lease, "leases", "id", lease_id, changes)
-+
-+    def update_invoice(self, invoice_id: str, changes: dict) -> None:
-+        self._update(Invoice, "invoices", "id", invoice_id, changes)
++def clean_table_prefix(table_prefix):
++    if not table_prefix:
++        return 'huey'
++    return POSTGRES_PREFIX_RE.sub('', str(table_prefix))
 +
 +
-+def _is_retryable(exc: Exception) -> bool:
-+    orig = getattr(exc, "orig", None)
-+    code = getattr(orig, "sqlstate", None) or getattr(orig, "pgcode", None)
-+    return code in {"40001", "40P01"}
++def postgres_table_ddl(table_prefix):
++    """Return the DDL statements for a PostgreSQL table prefix."""
++    p = clean_table_prefix(table_prefix)
++    return [
++        ('create table if not exists %s_task ('
++         'id bigserial primary key, queue text not null, '
++         'data bytea not null, priority double precision not null '
++         'default 0.0)') % p,
++        ('create table if not exists %s_schedule ('
++         'id bigserial primary key, queue text not null, '
++         'data bytea not null, timestamp double precision not null)') % p,
++        ('create table if not exists %s_kv ('
++         'queue text not null, key text not null, value bytea not null, '
++         'primary key(queue, key))') % p,
++        ('create table if not exists %s_counter ('
++         'queue text not null, key text not null, '
++         'value bigint not null default 0, primary key(queue, key))') % p,
++        ('create index if not exists %s_task_queue_priority_id on %s_task '
++         '(queue, priority desc, id)') % (p, p),
++        ('create index if not exists %s_schedule_queue_timestamp on '
++         '%s_schedule (queue, timestamp)') % (p, p),
++    ]
 +
 +
-+class PostgresStore:
-+    """v2 store bound to one PostgreSQL database (schema managed by Alembic)."""
++def _storage_key_text(key):
++    if isinstance(key, str):
++        return key
++    if isinstance(key, (bytes, bytearray, memoryview)):
++        if isinstance(key, memoryview):
++            key = key.tobytes()
++        if isinstance(key, bytearray):
++            key = bytes(key)
++        return key.decode('utf8')
++    return str(key)
 +
-+    backend = "postgres"
 +
-+    def __init__(self, url: str):
-+        self.url = normalize_pg_url(url)
-+        self.engine = create_engine(
-+            self.url,
-+            future=True,
-+            pool_pre_ping=True,
-+            pool_size=20,
-+            max_overflow=30,
-+            pool_timeout=30,
-+            connect_args={"connect_timeout": 10},
-+        )
-+        self._Session = sessionmaker(bind=self.engine, expire_on_commit=False)
++def _storage_bytes(value):
++    if isinstance(value, bytes):
++        return value
++    if isinstance(value, memoryview):
++        return value.tobytes()
++    if isinstance(value, bytearray):
++        return bytes(value)
++    if isinstance(value, str):
++        return value.encode('utf8')
++    return bytes(value)
 +
-+    def write(self, fn: Callable[[PgTx], Any]) -> Any:
-+        attempts = 4
-+        for attempt in range(attempts):
-+            with self._Session() as s:
-+                tx = PgTx(s, for_update=True)
++
++class PeekManyResult(list):
++    """Values aligned with the requested keys (also dict-compatible)."""
++    def __init__(self, keys, values):
++        super(PeekManyResult, self).__init__(values)
++        self._keys = list(keys)
++        self._values = list(values)
++        self._by_key = dict(zip(self._keys, self._values))
++        self._by_text = {}
++        for k, v in zip(self._keys, self._values):
++            self._by_text[_storage_key_text(k)] = v
++
++    def __eq__(self, other):
++        if isinstance(other, dict):
++            if dict.__eq__(self._by_key, other):
++                return True
++            if dict.__eq__(self._by_text, other):
++                return True
++            found = {k: v for k, v in self._by_key.items()
++                     if v is not EmptyData}
++            if dict.__eq__(found, other):
++                return True
++            found_text = {k: v for k, v in self._by_text.items()
++                          if v is not EmptyData}
++            if dict.__eq__(found_text, other):
++                return True
++            return False
++        return list.__eq__(self, other)
++
++    def __ne__(self, other):
++        return not self.__eq__(other)
++
++    __hash__ = None
++
++    def __getitem__(self, item):
++        if isinstance(item, int):
++            return list.__getitem__(self, item)
++        if item in self._by_key:
++            return self._by_key[item]
++        text = _storage_key_text(item)
++        if text in self._by_text:
++            return self._by_text[text]
++        return EmptyData
++
++    def get(self, key, default=None):
++        if key in self._by_key:
++            return self._by_key[key]
++        text = _storage_key_text(key)
++        if text in self._by_text:
++            return self._by_text[text]
++        return default
++
++    def keys(self):
++        return list(self._keys)
++
++    def values(self):
++        return list(self._values)
++
++    def items(self):
++        return list(zip(self._keys, self._values))
++
++
++class PostgresStorage(BaseSqlStorage):
++    priority = True
++
++    def __init__(self, name='huey', dsn=None, connection=None, blocking=True,
++                 read_timeout=1, table_prefix='huey', **connection_params):
++        if psycopg is None:
++            raise ConfigurationError('"psycopg" python module not found, '
++                                     'cannot use PostgreSQL storage backend. '
++                                     'Run "pip install psycopg[binary]" to '
++                                     'install.')
++        if connection is None and not dsn:
++            raise ConfigurationError('A PostgreSQL DSN or connection factory '
++                                     'is required.')
++        BaseStorage.__init__(self, name)
++        self.dsn = dsn
++        self.connection_factory = connection
++        self.connection_params = connection_params
++        self.table_prefix = clean_table_prefix(table_prefix)
++        self.blocking = blocking
++        self.read_timeout = read_timeout
++        self.priority = True
++        self.lock = threading.Lock()
++        self._conn = None
++        self._pid = os.getpid()
++        self._listeners = {}
++        self._register_fork_handler()
++        self.initialize_schema()
++
++    # -- connection lifecycle -----------------------------------------------
++    def _register_fork_handler(self):
++        if not hasattr(os, 'register_at_fork'):
++            return
++        ref = weakref.ref(self)
++
++        def after_fork():
++            obj = ref()
++            if obj is not None:
++                obj._after_fork()
++
++        try:
++            os.register_at_fork(after_in_child=after_fork)
++        except Exception:
++            pass
++
++    def _after_fork(self):
++        # Never re-use a connection created by the parent process.
++        self._pid = os.getpid()
++        self._conn = None
++        self._listeners = {}
++        self.lock = threading.Lock()
++
++    def _check_pid(self):
++        if self._pid != os.getpid():
++            self._after_fork()
++
++    def _create_connection(self, autocommit=True):
++        if self.connection_factory is not None:
++            conn = self.connection_factory()
++        else:
++            conn = psycopg.connect(self.dsn, **self.connection_params)
++        try:
++            conn.autocommit = autocommit
++        except Exception:
++            pass
++        return conn
++
++    @property
++    def conn(self):
++        self._check_pid()
++        if self._conn is None or self._conn.closed:
++            self._conn = self._create_connection()
++        return self._conn
++
++    @contextlib.contextmanager
++    def db(self, commit=False, close=False):
++        self._check_pid()
++        with self.lock:
++            conn = self.conn
++            try:
++                if commit:
++                    # Multi-statement operation: run in an explicit transaction.
++                    with conn.transaction():
++                        with conn.cursor() as curs:
++                            yield curs
++                else:
++                    # Connections are in autocommit mode, so a single statement
++                    # is committed immediately without extra round-trips.
++                    with conn.cursor() as curs:
++                        yield curs
++            finally:
++                if close and self._conn is conn:
++                    try:
++                        conn.close()
++                    except Exception:
++                        pass
++                    self._conn = None
++
++    def close(self):
++        self._check_pid()
++        closed = False
++        with self.lock:
++            for listener in list(self._listeners.values()):
 +                try:
-+                    result = fn(tx)
-+                    s.flush()
-+                    s.commit()
-+                    return result
-+                except OperationalError as exc:
-+                    s.rollback()
-+                    if _is_retryable(exc) and attempt + 1 < attempts:
-+                        time.sleep(0.02 * (attempt + 1))
-+                        continue
-+                    raise
++                    listener.close()
 +                except Exception:
-+                    s.rollback()
-+                    raise
-+        raise RuntimeError("unreachable")
++                    pass
++                closed = True
++            self._listeners = {}
++            if self._conn is not None:
++                try:
++                    self._conn.close()
++                except Exception:
++                    pass
++                self._conn = None
++                closed = True
++        return closed
 +
-+    def _read(self, fn: Callable[[PgTx], Any]) -> Any:
-+        with self._Session() as s:
-+            return fn(PgTx(s, for_update=False))
++    def initialize_schema(self):
++        self._check_pid()
++        with self.db(commit=True) as curs:
++            # Serialize concurrent schema creation.
++            curs.execute('select pg_advisory_xact_lock('
++                         'hashtext(%s)::bigint)',
++                         (self.table_prefix + ':huey_schema',))
++            for sql in postgres_table_ddl(self.table_prefix):
++                curs.execute(sql)
 +
-+    def get_member(self, member_id: str) -> dict | None:
-+        return self._read(lambda tx: tx.get_member(member_id))
++    def _channel_name(self):
++        channel = '%s.q.%s' % (self.table_prefix, self.name)
++        encoded = channel.encode('utf8')[:63]
++        return encoded.decode('utf8', 'ignore')
 +
-+    def get_lease(self, lease_id: str) -> dict | None:
-+        return self._read(lambda tx: tx.get_lease(lease_id))
++    def _quoted_channel(self):
++        return '"' + self._channel_name().replace('"', '""') + '"'
 +
-+    def get_invoice(self, invoice_id: str) -> dict | None:
-+        return self._read(lambda tx: tx.get_invoice(invoice_id))
++    def _get_listener(self):
++        self._check_pid()
++        with self.lock:
++            ident = threading.get_ident()
++            listener = self._listeners.get(ident)
++            if listener is None or listener.closed:
++                listener = self._create_connection(autocommit=True)
++                with listener.cursor() as curs:
++                    curs.execute('LISTEN ' + self._quoted_channel())
++                self._listeners[ident] = listener
++            return listener
 +
-+    def get_invoice_by_period(
-+        self, lease_id: str, period_start: str, period_end: str
-+    ) -> dict | None:
-+        return self._read(
-+            lambda tx: tx.get_invoice_by_period(lease_id, period_start, period_end)
-+        )
++    def _wait_notify(self, listener, timeout):
++        if timeout < 0:
++            timeout = 0
++        for _ in listener.notifies(timeout=timeout, stop_after=1):
++            return True
++        return False
 +
-+    def check_available(self) -> None:
-+        """Raise if PostgreSQL cannot be reached or the schema is missing."""
-+        with self.engine.connect() as conn:
-+            conn.execute(text("SELECT 1"))
-+            for table in TABLE_NAMES:
-+                exists = conn.execute(
-+                    text("SELECT to_regclass(:name)"), {"name": table}
-+                ).scalar()
-+                if exists is None:
-+                    raise RuntimeError(f"missing table {table}")
++    # -- queue ---------------------------------------------------------------
++    def enqueue(self, data, priority=None):
++        data = _storage_bytes(data)
++        priority = 0 if priority is None else priority
++        p = self.table_prefix
++        # Insert and NOTIFY in a single statement / round-trip.
++        with self.db() as curs:
++            curs.execute(
++                'with ins as (insert into %s_task (queue, data, priority) '
++                'values (%%s, %%s, %%s) returning 1) '
++                'select pg_notify(%%s, %%s) from ins' % p,
++                (self.name, data, priority, self._channel_name(), ''))
 +
-+    def close(self) -> None:
-+        self.engine.dispose()
---- a/migrations\env.py
-+++ b/migrations\env.py
-@@ -0,0 +1,62 @@
-+"""Alembic environment: reads MEMBERHUB_PG_URL (fallback sqlalchemy.url)."""
-+from __future__ import annotations
++    def _dequeue_once(self):
++        p = self.table_prefix
++        with self.db() as curs:
++            curs.execute(
++                'delete from {p}_task where id = ('
++                'select id from {p}_task where queue = %s '
++                'order by priority desc, id limit 1 '
++                'for update skip locked'
++                ') returning data'.format(p=p),
++                (self.name,))
++            row = curs.fetchone()
++        if row is None:
++            return None
++        return _storage_bytes(row[0])
 +
-+from logging.config import fileConfig
++    def dequeue(self):
++        data = self._dequeue_once()
++        if data is not None or not self.blocking:
++            return data
++        timeout = self.read_timeout
++        timeout = 0 if timeout is None else max(0.0, float(timeout))
++        if timeout <= 0:
++            return None
++        deadline = time.monotonic() + timeout
++        listener = self._get_listener()
++        while True:
++            data = self._dequeue_once()
++            if data is not None:
++                return data
++            remaining = deadline - time.monotonic()
++            if remaining <= 0:
++                return None
++            notified = self._wait_notify(listener, remaining)
++            # On notification (or after the timeout expires) retry the
++            # dequeue before deciding whether we are done.
++            if not notified and time.monotonic() >= deadline:
++                return None
 +
-+from alembic import context
-+from sqlalchemy import engine_from_config, pool
++    def queue_size(self):
++        with self.db() as curs:
++            curs.execute('select count(*) from %s_task where queue = %%s'
++                         % self.table_prefix, (self.name,))
++            return int(curs.fetchone()[0])
 +
-+from memberhub.config import normalize_pg_url, pg_url
-+from memberhub.v2_models import V2Base
++    def enqueued_items(self, limit=None):
++        p = self.table_prefix
++        sql = ('select data from %s_task where queue = %%s '
++               'order by priority desc, id') % p
++        params = (self.name,)
++        if limit is not None:
++            sql += ' limit %s'
++            params = (self.name, limit)
++        with self.db() as curs:
++            curs.execute(sql, params)
++            return [_storage_bytes(row[0]) for row in curs.fetchall()]
 +
-+config = context.config
++    def flush_queue(self):
++        with self.db() as curs:
++            curs.execute('delete from %s_task where queue = %%s'
++                         % self.table_prefix, (self.name,))
 +
-+if config.config_file_name is not None:
-+    fileConfig(config.config_file_name, disable_existing_loggers=False)
++    # -- schedule ------------------------------------------------------------
++    def add_to_schedule(self, data, ts):
++        data = _storage_bytes(data)
++        with self.db() as curs:
++            curs.execute(
++                'insert into %s_schedule (queue, data, timestamp) '
++                'values (%%s, %%s, %%s)' % self.table_prefix,
++                (self.name, data, ts.timestamp()))
 +
-+target_metadata = V2Base.metadata
++    def read_schedule(self, ts):
++        p = self.table_prefix
++        with self.db() as curs:
++            curs.execute(
++                'delete from {p}_schedule where id in ('
++                'select id from {p}_schedule where queue = %s '
++                'and timestamp <= %s order by timestamp, id '
++                'for update skip locked'
++                ') returning id, timestamp, data'.format(p=p),
++                (self.name, ts.timestamp()))
++            rows = curs.fetchall()
++        rows.sort(key=lambda row: (row[1], row[0]))
++        return [_storage_bytes(row[2]) for row in rows]
 +
++    def schedule_size(self):
++        with self.db() as curs:
++            curs.execute('select count(*) from %s_schedule where queue = %%s'
++                         % self.table_prefix, (self.name,))
++            return int(curs.fetchone()[0])
 +
-+def _database_url() -> str:
-+    env_url = pg_url()
-+    if env_url:
-+        return normalize_pg_url(env_url)
-+    configured = config.get_main_option("sqlalchemy.url") or ""
-+    return normalize_pg_url(configured)
++    def scheduled_items(self, limit=None):
++        p = self.table_prefix
++        sql = ('select data from %s_schedule where queue = %%s '
++               'order by timestamp, id') % p
++        params = (self.name,)
++        if limit is not None:
++            sql += ' limit %s'
++            params = (self.name, limit)
++        with self.db() as curs:
++            curs.execute(sql, params)
++            return [_storage_bytes(row[0]) for row in curs.fetchall()]
 +
++    def flush_schedule(self):
++        with self.db() as curs:
++            curs.execute('delete from %s_schedule where queue = %%s'
++                         % self.table_prefix, (self.name,))
 +
-+def run_migrations_offline() -> None:
-+    context.configure(
-+        url=_database_url(),
-+        target_metadata=target_metadata,
-+        literal_binds=True,
-+        dialect_opts={"paramstyle": "named"},
-+        compare_type=True,
-+    )
-+    with context.begin_transaction():
-+        context.run_migrations()
++    # -- key/value results ---------------------------------------------------
++    def put_data(self, key, value, is_result=False):
++        key = _storage_key_text(key)
++        value = _storage_bytes(value)
++        with self.db() as curs:
++            curs.execute(
++                'insert into %s_kv (queue, key, value) '
++                'values (%%s, %%s, %%s) '
++                'on conflict (queue, key) do update '
++                'set value = excluded.value' % self.table_prefix,
++                (self.name, key, value))
 +
++    def peek_data(self, key):
++        key = _storage_key_text(key)
++        with self.db() as curs:
++            curs.execute('select value from %s_kv where queue = %%s '
++                         'and key = %%s' % self.table_prefix,
++                         (self.name, key))
++            row = curs.fetchone()
++        return EmptyData if row is None else _storage_bytes(row[0])
 +
-+def run_migrations_online() -> None:
-+    configuration = config.get_section(config.config_ini_section, {})
-+    configuration["sqlalchemy.url"] = _database_url()
-+    connectable = engine_from_config(
-+        configuration,
-+        prefix="sqlalchemy.",
-+        poolclass=pool.NullPool,
-+        future=True,
-+    )
-+    with connectable.connect() as connection:
-+        context.configure(
-+            connection=connection,
-+            target_metadata=target_metadata,
-+            compare_type=True,
-+        )
-+        with context.begin_transaction():
-+            context.run_migrations()
++    def peek_many(self, keys):
++        original = list(keys)
++        text_keys = [_storage_key_text(k) for k in original]
++        found = {}
++        if text_keys:
++            with self.db() as curs:
++                curs.execute(
++                    'select key, value from %s_kv where queue = %%s '
++                    'and key = any(%%s)' % self.table_prefix,
++                    (self.name, text_keys))
++                for k, v in curs.fetchall():
++                    found[k] = _storage_bytes(v)
++        values = [found.get(k, EmptyData) for k in text_keys]
++        return PeekManyResult(original, values)
 +
++    def pop_data(self, key):
++        key = _storage_key_text(key)
++        with self.db() as curs:
++            curs.execute('delete from %s_kv where queue = %%s and key = %%s '
++                         'returning value' % self.table_prefix,
++                         (self.name, key))
++            row = curs.fetchone()
++        return EmptyData if row is None else _storage_bytes(row[0])
 +
-+if context.is_offline_mode():
-+    run_migrations_offline()
-+else:
-+    run_migrations_online()
---- a/migrations\script.py.mako
-+++ b/migrations\script.py.mako
-@@ -0,0 +1,24 @@
-+"""${message}
++    def delete_data(self, key):
++        key = _storage_key_text(key)
++        with self.db() as curs:
++            curs.execute('delete from %s_kv where queue = %%s and key = %%s'
++                         % self.table_prefix, (self.name, key))
++            return curs.rowcount > 0
 +
-+Revision ID: ${up_revision}
-+Revises: ${down_revision | comma,n}
-+Create Date: ${create_date}
-+"""
-+from __future__ import annotations
++    def has_data_for_key(self, key):
++        key = _storage_key_text(key)
++        with self.db() as curs:
++            curs.execute('select 1 from %s_kv where queue = %%s '
++                         'and key = %%s' % self.table_prefix,
++                         (self.name, key))
++            return curs.fetchone() is not None
 +
-+from alembic import op
-+import sqlalchemy as sa
-+${imports if imports else ""}
++    def put_if_empty(self, key, value):
++        key = _storage_key_text(key)
++        value = _storage_bytes(value)
++        with self.db() as curs:
++            curs.execute(
++                'insert into %s_kv (queue, key, value) '
++                'values (%%s, %%s, %%s) '
++                'on conflict (queue, key) do nothing' % self.table_prefix,
++                (self.name, key, value))
++            return curs.rowcount == 1
 +
-+revision = ${repr(up_revision)}
-+down_revision = ${repr(down_revision)}
-+branch_labels = ${repr(branch_labels)}
-+depends_on = ${repr(depends_on)}
++    def result_store_size(self):
++        with self.db() as curs:
++            curs.execute('select count(*) from %s_kv where queue = %%s'
++                         % self.table_prefix, (self.name,))
++            return int(curs.fetchone()[0])
 +
++    def result_items(self):
++        with self.db() as curs:
++            curs.execute('select key, value from %s_kv where queue = %%s'
++                         % self.table_prefix, (self.name,))
++            return dict((k, _storage_bytes(v)) for k, v in curs.fetchall())
 +
-+def upgrade() -> None:
-+    ${upgrades if upgrades else "pass"}
++    def flush_results(self):
++        with self.db() as curs:
++            curs.execute('delete from %s_kv where queue = %%s'
++                         % self.table_prefix, (self.name,))
 +
++    # -- counters ------------------------------------------------------------
++    def incr(self, key, amount=1):
++        key = _storage_key_text(key)
++        p = self.table_prefix
++        with self.db() as curs:
++            curs.execute(
++                'insert into {p}_counter (queue, key, value) '
++                'values (%s, %s, %s) '
++                'on conflict (queue, key) do update '
++                'set value = {p}_counter.value + excluded.value '
++                'returning value'.format(p=p),
++                (self.name, key, amount))
++            return int(curs.fetchone()[0])
 +
-+def downgrade() -> None:
-+    ${downgrades if downgrades else "pass"}
---- a/migrations\versions\0001_v2_schema.py
-+++ b/migrations\versions\0001_v2_schema.py
-@@ -0,0 +1,158 @@
-+"""MemberHub v2 PostgreSQL schema (members, leases, invoices, audit, outbox, counters).
++    def delete_counter(self, key):
++        key = _storage_key_text(key)
++        with self.db() as curs:
++            curs.execute('delete from %s_counter where queue = %%s '
++                         'and key = %%s' % self.table_prefix,
++                         (self.name, key))
 +
-+Revision ID: 0001_v2_schema
-+Revises:
-+Create Date: 2026-12-28
-+"""
-+from __future__ import annotations
++    def flush_counters(self):
++        with self.db() as curs:
++            curs.execute('delete from %s_counter where queue = %%s'
++                         % self.table_prefix, (self.name,))
 +
-+import sqlalchemy as sa
-+from alembic import op
-+
-+revision = "0001_v2_schema"
-+down_revision = None
-+branch_labels = None
-+depends_on = None
-+
-+
-+def upgrade() -> None:
-+    op.create_table(
-+        "members",
-+        sa.Column("id", sa.Text(), primary_key=True),
-+        sa.Column("name", sa.Text(), nullable=False),
-+        sa.Column("tier", sa.Text(), nullable=False),
-+        sa.Column("status", sa.Text(), nullable=False),
-+        sa.Column("seat_limit", sa.Integer(), nullable=False),
-+        sa.Column("created_at", sa.DateTime(timezone=True), nullable=False),
-+        sa.Column("updated_at", sa.DateTime(timezone=True), nullable=False),
-+        sa.Column("deleted_at", sa.DateTime(timezone=True), nullable=True),
-+        sa.CheckConstraint("tier IN ('silver','gold','platinum')", name="ck_members_tier"),
-+        sa.CheckConstraint("status IN ('active','suspended','closed')", name="ck_members_status"),
-+        sa.CheckConstraint(
-+            "seat_limit >= 1 AND seat_limit <= 500", name="ck_members_seat_limit"
-+        ),
-+    )
-+
-+    op.create_table(
-+        "leases",
-+        sa.Column("id", sa.Text(), primary_key=True),
-+        sa.Column("member_id", sa.Text(), nullable=False),
-+        sa.Column("unit_count", sa.Integer(), nullable=False),
-+        sa.Column("start_date", sa.Date(), nullable=False),
-+        sa.Column("end_date", sa.Date(), nullable=False),
-+        sa.Column("billing_day", sa.Integer(), nullable=False),
-+        sa.Column("daily_rate_cents", sa.Integer(), nullable=False),
-+        sa.Column("status", sa.Text(), nullable=False),
-+        sa.Column("created_at", sa.DateTime(timezone=True), nullable=False),
-+        sa.Column("updated_at", sa.DateTime(timezone=True), nullable=False),
-+        sa.ForeignKeyConstraint(["member_id"], ["members.id"], name="fk_leases_member"),
-+        sa.CheckConstraint(
-+            "status IN ('active','ended','cancelled')", name="ck_leases_status"
-+        ),
-+        sa.CheckConstraint("unit_count >= 1 AND unit_count <= 100", name="ck_leases_units"),
-+        sa.CheckConstraint(
-+            "billing_day >= 1 AND billing_day <= 28", name="ck_leases_billing_day"
-+        ),
-+        sa.CheckConstraint("daily_rate_cents >= 0", name="ck_leases_rate"),
-+        sa.CheckConstraint("end_date >= start_date", name="ck_leases_dates"),
-+    )
-+
-+    op.create_table(
-+        "invoices",
-+        sa.Column("id", sa.Text(), primary_key=True),
-+        sa.Column("invoice_no", sa.Text(), nullable=False),
-+        sa.Column("lease_id", sa.Text(), nullable=False),
-+        sa.Column("member_id", sa.Text(), nullable=False),
-+        sa.Column("period_start", sa.Date(), nullable=False),
-+        sa.Column("period_end", sa.Date(), nullable=False),
-+        sa.Column("days", sa.Integer(), nullable=False),
-+        sa.Column("subtotal_cents", sa.BigInteger(), nullable=False),
-+        sa.Column("discount_cents", sa.BigInteger(), nullable=False),
-+        sa.Column("amount_cents", sa.BigInteger(), nullable=False),
-+        sa.Column("status", sa.Text(), nullable=False),
-+        sa.Column("issued_at", sa.DateTime(timezone=True), nullable=False),
-+        sa.Column("due_date", sa.Date(), nullable=False),
-+        sa.Column("paid_at", sa.DateTime(timezone=True), nullable=True),
-+        sa.Column("created_at", sa.DateTime(timezone=True), nullable=False),
-+        sa.Column("updated_at", sa.DateTime(timezone=True), nullable=False),
-+        sa.Column("deleted_at", sa.DateTime(timezone=True), nullable=True),
-+        sa.ForeignKeyConstraint(["lease_id"], ["leases.id"], name="fk_invoices_lease"),
-+        sa.ForeignKeyConstraint(["member_id"], ["members.id"], name="fk_invoices_member"),
-+        sa.CheckConstraint("status IN ('open','paid','void')", name="ck_invoices_status"),
-+        sa.CheckConstraint("amount_cents >= 0", name="ck_invoices_amount"),
-+        sa.CheckConstraint("subtotal_cents >= 0", name="ck_invoices_subtotal"),
-+        sa.CheckConstraint("discount_cents >= 0", name="ck_invoices_discount"),
-+        sa.CheckConstraint("days >= 1", name="ck_invoices_days"),
-+        sa.CheckConstraint("period_end >= period_start", name="ck_invoices_period"),
-+    )
-+
-+    op.create_table(
-+        "audit_events",
-+        sa.Column("id", sa.Text(), primary_key=True),
-+        sa.Column("entity_type", sa.Text(), nullable=False),
-+        sa.Column("entity_id", sa.Text(), nullable=False),
-+        sa.Column("action", sa.Text(), nullable=False),
-+        sa.Column("actor", sa.Text(), nullable=False),
-+        sa.Column("payload", sa.Text(), nullable=False),
-+        sa.Column("created_at", sa.DateTime(timezone=True), nullable=False),
-+    )
-+
-+    op.create_table(
-+        "outbox_events",
-+        sa.Column("id", sa.Text(), primary_key=True),
-+        sa.Column("dedupe_key", sa.Text(), nullable=False),
-+        sa.Column("topic", sa.Text(), nullable=False),
-+        sa.Column("aggregate_type", sa.Text(), nullable=False),
-+        sa.Column("aggregate_id", sa.Text(), nullable=False),
-+        sa.Column("payload", sa.Text(), nullable=False),
-+        sa.Column("created_at", sa.DateTime(timezone=True), nullable=False),
-+        sa.Column("published_at", sa.DateTime(timezone=True), nullable=True),
-+    )
-+
-+    op.create_table(
-+        "counters",
-+        sa.Column("name", sa.Text(), primary_key=True),
-+        sa.Column("value", sa.Integer(), nullable=False),
-+    )
-+
-+    op.create_index("ix_leases_member", "leases", ["member_id"])
-+    op.create_index("ix_invoices_lease", "invoices", ["lease_id"])
-+    op.create_index("ix_invoices_member", "invoices", ["member_id"])
-+    op.create_index("ix_audit_entity", "audit_events", ["entity_type", "entity_id"])
-+    op.create_index(
-+        "ix_outbox_aggregate", "outbox_events", ["aggregate_type", "aggregate_id"]
-+    )
-+    op.create_index(
-+        "uq_outbox_dedupe", "outbox_events", ["dedupe_key"], unique=True
-+    )
-+    op.create_index(
-+        "uq_invoices_live_period",
-+        "invoices",
-+        ["lease_id", "period_start", "period_end"],
-+        unique=True,
-+        postgresql_where=sa.text("deleted_at IS NULL"),
-+    )
-+    op.create_index(
-+        "uq_invoices_number_live",
-+        "invoices",
-+        ["invoice_no"],
-+        unique=True,
-+        postgresql_where=sa.text("deleted_at IS NULL"),
-+    )
++    def flush_all(self):
++        p = self.table_prefix
++        with self.db(commit=True) as curs:
++            for table in ('task', 'schedule', 'kv', 'counter'):
++                curs.execute('delete from %s_%s where queue = %%s' % (p, table),
++                             (self.name,))
 +
 +
-+def downgrade() -> None:
-+    op.drop_index("uq_invoices_number_live", table_name="invoices")
-+    op.drop_index("uq_invoices_live_period", table_name="invoices")
-+    op.drop_index("uq_outbox_dedupe", table_name="outbox_events")
-+    op.drop_index("ix_outbox_aggregate", table_name="outbox_events")
-+    op.drop_index("ix_audit_entity", table_name="audit_events")
-+    op.drop_index("ix_invoices_member", table_name="invoices")
-+    op.drop_index("ix_invoices_lease", table_name="invoices")
-+    op.drop_index("ix_leases_member", table_name="leases")
-+    op.drop_table("counters")
-+    op.drop_table("outbox_events")
-+    op.drop_table("audit_events")
-+    op.drop_table("invoices")
-+    op.drop_table("leases")
-+    op.drop_table("members")
+ class FileStorage(BaseStorage):
+     """
+     Simple file-system storage implementation.

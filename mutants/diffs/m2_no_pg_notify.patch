@@ -1,0 +1,11 @@
+--- a/huey/storage.py
++++ b/huey/storage.py
+@@ -1143,7 +1143,7 @@
+             curs.execute('insert into {} (queue, data, priority) '
+                          'values (%s, %s, %s)'.format(self.table_task),
+                          (self.name, data, priority or 0))
+-            curs.execute('select pg_notify(%s, %s)', (self.channel, ''))
++            pass  # mutant: no pg_notify
+ 
+     def _dequeue(self):
+         with self.db() as curs:

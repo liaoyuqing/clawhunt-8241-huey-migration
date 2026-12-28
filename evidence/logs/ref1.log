@@ -1,32 +1,460 @@
-$ docker compose -f E:\AI接单\Clawhunt-6\delivery\work\8241\task\environment\docker-compose.yaml -p mh8241-ref1 up -d --wait
-$ docker compose exec -T app bash /solution/solve.sh
-{"report": "/app/data/backfill_report.json", "status": "ok", "tables": {"audit_events": {"count": 5000, "ok": true}, "counters": {"count": 5, "ok": true}, "invoices": {"count": 1000, "ok": true}, "leases": {"count": 1500, "ok": true}, "members": {"count": 2500, "ok": true}, "outbox_events": {"count": 5000, "ok": true}}}
-{"state": {"read_backend": "postgres", "write_backend": "dual"}, "state_file": "/app/data/backends.json"}
-reference solution installed; state=postgres/dual
-$ docker compose restart app (reload the new code)
+$ docker build -t huey-8241-mig:local E:\AI接单\Clawhunt-6\delivery\work\8241\task\environment
+$ docker compose -f E:\AI接单\Clawhunt-6\delivery\work\8241\task\environment\docker-compose.yaml -p huey8241-ref1 up -d --wait
+$ docker compose run --rm --no-deps -T -v <solution>:/solution:ro --entrypoint bash verifier /solution/solve.sh
+postgres storage + migration tooling installed 3.1.0
+reference solution installed
+ Container huey8241-ref1-verifier-run-54e924ff7548 Creating 
+ Container huey8241-ref1-verifier-run-54e924ff7548 Created 
 $ docker compose run --rm --no-deps -T verifier
-..............                                                           [100%]
+...F......FFF.FFF.FFFF.F                                                 [100%]
+=================================== FAILURES ===================================
+________________ test_kv_results_put_peek_pop_and_put_if_empty _________________
+
+    def test_kv_results_put_peek_pop_and_put_if_empty():
+        storage = PostgresStorage(name="kv", dsn=PG_DSN, blocking=False, table_prefix=uid("k"))
+        try:
+            assert storage.peek_data(b"missing") is EmptyData
+            assert storage.pop_data(b"missing") is EmptyData
+            storage.put_data(b"r1", b"v1", is_result=True)
+            assert storage.peek_data(b"r1") == b"v1"
+            assert storage.has_data_for_key(b"r1") is True
+            assert storage.result_store_size() == 1
+            storage.put_data(b"r1", b"v2", is_result=True)
+            assert storage.peek_data(b"r1") == b"v2"
+>           assert storage.result_items() == {b"r1": b"v2"}
+E           AssertionError: assert {'r1': b'v2'} == {b'r1': b'v2'}
+E             
+E             Left contains 1 more item:
+E             {'r1': b'v2'}
+E             Right contains 1 more item:
+E             {b'r1': b'v2'}
+E             Use -v to get more diff
+
+/tests/test_04_kv_results.py:18: AssertionError
+___________________ test_backfill_report_rows_and_sequences ____________________
+
+    def test_backfill_report_rows_and_sequences():
+        case = Case("bf").copy_seed()
+>       case.backfill()
+
+/tests/test_11_backfill_report.py:8: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+/tests/conftest.py:91: in backfill
+    return run_cli(args, check=False) if expect not in (0,) else run_cli(args)
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+args = ['backfill', '--sqlite', '/tmp/huey_mig_tests/bfb9c8d359.sqlite', '--pg-dsn', 'postgresql://memberhub@db:5432/memberhub', '--table-prefix', ...]
+env = None, check = True, timeout = 180
+
+    def run_cli(args: list[str], env: dict | None = None, check: bool = True, timeout: int = 180) -> subprocess.CompletedProcess:
+        proc = subprocess.run([sys.executable, "-m", "huey.migration"] + args, cwd="/app",
+                              env=env or cli_env(), capture_output=True, text=True, timeout=timeout)
+        if check and proc.returncode != 0:
+>           raise AssertionError("cli failed rc=%s: %s\nstdout=%s\nstderr=%s" % (
+                proc.returncode, args, proc.stdout[-600:], proc.stderr[-1200:]))
+E           AssertionError: cli failed rc=2: ['backfill', '--sqlite', '/tmp/huey_mig_tests/bfb9c8d359.sqlite', '--pg-dsn', 'postgresql://memberhub@db:5432/memberhub', '--table-prefix', 'bfb9c8d359', '--report', '/tmp/huey_mig_tests/bfb9c8d359.report.json']
+E           stdout=
+E           stderr=backfill failed: TypeError: Object of type bytes is not JSON serializable
+
+/tests/conftest.py:61: AssertionError
+_____________ test_backfill_rerun_is_a_noop_with_identical_report ______________
+
+    def test_backfill_rerun_is_a_noop_with_identical_report():
+        case = Case("bi").copy_seed()
+>       case.backfill()
+
+/tests/test_12_backfill_idempotent.py:6: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+/tests/conftest.py:91: in backfill
+    return run_cli(args, check=False) if expect not in (0,) else run_cli(args)
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+args = ['backfill', '--sqlite', '/tmp/huey_mig_tests/bi614157b5.sqlite', '--pg-dsn', 'postgresql://memberhub@db:5432/memberhub', '--table-prefix', ...]
+env = None, check = True, timeout = 180
+
+    def run_cli(args: list[str], env: dict | None = None, check: bool = True, timeout: int = 180) -> subprocess.CompletedProcess:
+        proc = subprocess.run([sys.executable, "-m", "huey.migration"] + args, cwd="/app",
+                              env=env or cli_env(), capture_output=True, text=True, timeout=timeout)
+        if check and proc.returncode != 0:
+>           raise AssertionError("cli failed rc=%s: %s\nstdout=%s\nstderr=%s" % (
+                proc.returncode, args, proc.stdout[-600:], proc.stderr[-1200:]))
+E           AssertionError: cli failed rc=2: ['backfill', '--sqlite', '/tmp/huey_mig_tests/bi614157b5.sqlite', '--pg-dsn', 'postgresql://memberhub@db:5432/memberhub', '--table-prefix', 'bi614157b5', '--report', '/tmp/huey_mig_tests/bi614157b5.report.json']
+E           stdout=
+E           stderr=backfill failed: TypeError: Object of type bytes is not JSON serializable
+
+/tests/conftest.py:61: AssertionError
+_______________ test_backfill_detects_target_drift_and_recovers ________________
+
+    def test_backfill_detects_target_drift_and_recovers():
+        case = Case("bm").copy_seed()
+>       case.backfill()
+
+/tests/test_13_backfill_mismatch.py:6: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+/tests/conftest.py:91: in backfill
+    return run_cli(args, check=False) if expect not in (0,) else run_cli(args)
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+args = ['backfill', '--sqlite', '/tmp/huey_mig_tests/bm422c8b25.sqlite', '--pg-dsn', 'postgresql://memberhub@db:5432/memberhub', '--table-prefix', ...]
+env = None, check = True, timeout = 180
+
+    def run_cli(args: list[str], env: dict | None = None, check: bool = True, timeout: int = 180) -> subprocess.CompletedProcess:
+        proc = subprocess.run([sys.executable, "-m", "huey.migration"] + args, cwd="/app",
+                              env=env or cli_env(), capture_output=True, text=True, timeout=timeout)
+        if check and proc.returncode != 0:
+>           raise AssertionError("cli failed rc=%s: %s\nstdout=%s\nstderr=%s" % (
+                proc.returncode, args, proc.stdout[-600:], proc.stderr[-1200:]))
+E           AssertionError: cli failed rc=2: ['backfill', '--sqlite', '/tmp/huey_mig_tests/bm422c8b25.sqlite', '--pg-dsn', 'postgresql://memberhub@db:5432/memberhub', '--table-prefix', 'bm422c8b25', '--report', '/tmp/huey_mig_tests/bm422c8b25.report.json']
+E           stdout=
+E           stderr=backfill failed: TypeError: Object of type bytes is not JSON serializable
+
+/tests/conftest.py:61: AssertionError
+_______ test_dual_write_with_sqlite_read_keeps_both_databases_identical ________
+
+    def test_dual_write_with_sqlite_read_keeps_both_databases_identical():
+        case = Case("d15").empty_db()
+        case.backfill()
+        case.cutover("sqlite", "dual")
+        storage = case.store(name="app")
+        try:
+            storage.enqueue(b"dual-1", priority=4)
+            storage.enqueue(b"dual-2")
+            storage.add_to_schedule(b"sched-1", now())
+            storage.put_data(b"res-1", b"val-1", is_result=True)
+            assert storage.incr(b"cnt", 3) == 3
+            assert storage.put_if_empty(b"lock-1", b"owner") is True
+            assert storage.put_if_empty(b"lock-1", b"other") is False
+            assert storage.peek_data(b"res-1") == b"val-1"
+            assert storage.pop_data(b"res-1") == b"val-1"
+            assert storage.dequeue() == b"dual-1"
+            assert storage.enqueued_items() == [b"dual-2"]
+>           assert_parity(case.sqlite, case.prefix)
+
+/tests/test_15_dual_sqlite_read.py:21: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+sqlite_path = '/tmp/huey_mig_tests/d15ab924f8f.sqlite', prefix = 'd15ab924f8f'
+tables = ('task', 'schedule', 'kv', 'counter')
+
+    def assert_parity(sqlite_path: str, prefix: str, tables=TABLES) -> None:
+        for table in tables:
+            src, tgt = sqlite_rows(sqlite_path, table), pg_rows(prefix, table)
+>           assert src == tgt, "row mismatch in %s" % table
+E           AssertionError: row mismatch in kv
+E           assert [{'key': '6c6...'6f776e6572'}] == [{'key': 'loc...'6f776e6572'}]
+E             
+E             At index 0 diff: {'queue': 'app', 'key': '6c6f636b2d31', 'value': '6f776e6572'} != {'queue': 'app', 'key': 'lock-1', 'value': '6f776e6572'}
+E             Use -v to get more diff
+
+/tests/conftest.py:161: AssertionError
+_________ test_dual_write_with_postgres_read_serves_and_mirrors_values _________
+
+    def test_dual_write_with_postgres_read_serves_and_mirrors_values():
+        case = Case("d16").empty_db()
+        case.backfill()
+        case.cutover("postgres", "dual")
+        storage = case.store(name="app")
+        try:
+            storage.enqueue(b"pg-read-1", priority=2)
+            storage.add_to_schedule(b"sched-pg", now())
+            assert storage.put_if_empty(b"k", b"v1") is True
+            assert storage.incr(b"hits", 2) == 2
+            assert storage.peek_data(b"k") == b"v1"
+            # the value is visible in the postgres table that reads are served from
+            assert pg_scalar("select convert_from(value, 'UTF8') from %s_kv where queue='app' and key='k'" % case.prefix) == "v1"
+>           assert_parity(case.sqlite, case.prefix)
+
+/tests/test_16_dual_postgres_read.py:17: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+sqlite_path = '/tmp/huey_mig_tests/d16703646e3.sqlite', prefix = 'd16703646e3'
+tables = ('task', 'schedule', 'kv', 'counter')
+
+    def assert_parity(sqlite_path: str, prefix: str, tables=TABLES) -> None:
+        for table in tables:
+            src, tgt = sqlite_rows(sqlite_path, table), pg_rows(prefix, table)
+>           assert src == tgt, "row mismatch in %s" % table
+E           AssertionError: row mismatch in kv
+E           assert [{'key': '6b'...lue': '7631'}] == [{'key': 'k',...lue': '7631'}]
+E             
+E             At index 0 diff: {'queue': 'app', 'key': '6b', 'value': '7631'} != {'queue': 'app', 'key': 'k', 'value': '7631'}
+E             Use -v to get more diff
+
+/tests/conftest.py:161: AssertionError
+________ test_rollback_to_sqlite_preserves_every_row_written_while_dual ________
+
+    def test_rollback_to_sqlite_preserves_every_row_written_while_dual():
+        case = Case("r17").empty_db()
+        case.backfill()
+        case.cutover("postgres", "dual")
+        try:
+            storage = case.store(name="app")
+            try:
+                storage.enqueue(b"a", priority=0)
+                storage.enqueue(b"b", priority=5)
+                storage.enqueue(b"c", priority=0)
+                storage.add_to_schedule(b"s2", now() - __import__("datetime").timedelta(seconds=2))
+                storage.add_to_schedule(b"s1", now() - __import__("datetime").timedelta(seconds=1))
+                storage.put_data(b"k", b"v", is_result=True)
+                storage.incr(b"cnt", 3)
+            finally:
+                storage.close()
+>           assert_parity(case.sqlite, case.prefix)
+
+/tests/test_17_rollback.py:22: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+sqlite_path = '/tmp/huey_mig_tests/r17f3c36922.sqlite', prefix = 'r17f3c36922'
+tables = ('task', 'schedule', 'kv', 'counter')
+
+    def assert_parity(sqlite_path: str, prefix: str, tables=TABLES) -> None:
+        for table in tables:
+            src, tgt = sqlite_rows(sqlite_path, table), pg_rows(prefix, table)
+>           assert src == tgt, "row mismatch in %s" % table
+E           AssertionError: row mismatch in kv
+E           assert [{'key': '6b'...value': '76'}] == [{'key': 'k',...value': '76'}]
+E             
+E             At index 0 diff: {'queue': 'app', 'key': '6b', 'value': '76'} != {'queue': 'app', 'key': 'k', 'value': '76'}
+E             Use -v to get more diff
+
+/tests/conftest.py:161: AssertionError
+_____ test_cutover_sequence_with_tasks_enqueued_and_executed_between_steps _____
+
+    def test_cutover_sequence_with_tasks_enqueued_and_executed_between_steps():
+        case = Case("l19").empty_db()
+        case.backfill()
+        case.cutover("sqlite", "dual")
+        huey = _huey(case)
+    
+        @huey.task()
+        def mul(a, b):
+            return a * b
+    
+        try:
+            results = [mul(i, 10) for i in range(1, 6)]
+            # execute two tasks while reading sqlite and dual-writing
+            for _ in range(2):
+                task = huey.dequeue()
+                assert task is not None
+                huey.execute(task)
+            assert_parity(case.sqlite, case.prefix)
+    
+            case.cutover("postgres", "dual")
+            # drain and execute the rest while reading postgres; all results/payloads
+            # must still land in both databases with matching IDs
+            for _ in range(3):
+                task = huey.dequeue()
+                assert task is not None
+                huey.execute(task)
+            assert huey.storage.queue_size() == 0
+            values = sorted(r.get(timeout=5) for r in results)
+            assert values == [10, 20, 30, 40, 50]
+            assert_parity(case.sqlite, case.prefix)
+>           assert len(sqlite_rows(case.sqlite, "kv")) == len(sqlite_rows(case.sqlite, "kv")) >= 5
+E           AssertionError: assert 0 >= 5
+E            +  where 0 = len([])
+E            +    where [] = sqlite_rows('/tmp/huey_mig_tests/l198ce63705.sqlite', 'kv')
+E            +      where '/tmp/huey_mig_tests/l198ce63705.sqlite' = <conftest.Case object at 0x7de46db18850>.sqlite
+
+/tests/test_19_live_traffic.py:42: AssertionError
+_____ test_full_cutover_freezes_sqlite_and_serves_everything_from_postgres _____
+
+    def test_full_cutover_freezes_sqlite_and_serves_everything_from_postgres():
+        case = Case("f20").empty_db()
+        case.backfill()
+        case.cutover("sqlite", "dual")
+        case.cutover("postgres", "dual")
+        case.cutover("postgres", "postgres")
+        huey = Huey(name="app", storage_class=open_storage, sqlite_path=case.sqlite,
+                    pg_dsn=PG_DSN, state_path=case.state, table_prefix=case.prefix)
+    
+        @huey.task()
+        def ident(value):
+            return value
+    
+        try:
+            before = {t: digest(sqlite_rows(case.sqlite, t)) for t in ("task", "schedule", "kv", "counter")}
+            results = [ident(i) for i in range(8)]
+            for _ in range(8):
+                task = huey.dequeue()
+                assert task is not None
+                huey.execute(task)
+            assert [r.get(timeout=5) for r in results] == list(range(8))
+            after = {t: digest(sqlite_rows(case.sqlite, t)) for t in ("task", "schedule", "kv", "counter")}
+            assert before == after, "sqlite must be frozen after postgres/postgres cutover"
+>           assert len(pg_rows(case.prefix, "kv")) >= 8
+E           AssertionError: assert 0 >= 8
+E            +  where 0 = len([])
+E            +    where [] = pg_rows('f208bac51cd', 'kv')
+E            +      where 'f208bac51cd' = <conftest.Case object at 0x7de46db1a450>.prefix
+
+/tests/test_20_postgres_only_freeze.py:30: AssertionError
+__________ test_postgres_only_parallel_task_execution_is_exactly_once __________
+
+    def test_postgres_only_parallel_task_execution_is_exactly_once():
+        case = Case("c21").empty_db()
+        case.backfill()
+        case.cutover("postgres", "postgres")
+        huey = Huey(name="app", storage_class=open_storage, sqlite_path=case.sqlite,
+                    pg_dsn=PG_DSN, state_path=case.state, table_prefix=case.prefix,
+                    blocking=False)
+        seen = {}
+        lock = threading.Lock()
+    
+        @huey.task()
+        def work(value):
+            with lock:
+                seen[value] = seen.get(value, 0) + 1
+            return value * 2
+    
+        try:
+            total = 240
+            results = [work(i) for i in range(total)]
+            collected = []
+            collect_lock = threading.Lock()
+    
+            def drain():
+                worker = Huey(name="app", storage_class=open_storage, sqlite_path=case.sqlite,
+                              pg_dsn=PG_DSN, state_path=case.state, table_prefix=case.prefix,
+                              blocking=False)
+                local = []
+                try:
+                    while True:
+                        task = worker.dequeue()
+                        if task is None:
+                            break
+                        worker.execute(task)
+                        local.append(task.id)
+                finally:
+                    worker.storage.close()
+                    with collect_lock:
+                        collected.extend(local)
+    
+            threads = [threading.Thread(target=drain) for _ in range(6)]
+            for t in threads:
+                t.start()
+            for t in threads:
+                t.join(60)
+            assert all(not t.is_alive() for t in threads)
+>           assert len(seen) == total and all(v == 1 for v in seen.values()), "task executed more than once"
+E           AssertionError: task executed more than once
+E           assert (0 == 240)
+E            +  where 0 = len({})
+
+/tests/test_21_pg_consumers.py:54: AssertionError
+________________ test_bulk_backfill_and_large_queue_throughput _________________
+
+    def test_bulk_backfill_and_large_queue_throughput():
+        case = Case("perf").empty_db()
+        sqlite = SqliteStorage(name="app", filename=case.sqlite)
+        try:
+            for i in range(4000):
+                sqlite.enqueue(("bulk-%05d" % i).encode(), priority=i % 5)
+            for i in range(800):
+                sqlite.add_to_schedule(("sched-%04d" % i).encode(),
+                                       __import__("datetime").datetime(2026, 12, 28, 12, 0,
+                                                                             tzinfo=__import__("datetime").timezone.utc))
+            for i in range(1200):
+                sqlite.put_data(("key-%04d" % i).encode(), ("value-%04d" % i).encode())
+            sqlite.incr(b"bulk-counter", 77)
+        finally:
+            sqlite.close()
+    
+        started = time.monotonic()
+>       case.backfill()
+
+/tests/test_22_bulk_perf.py:25: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+/tests/conftest.py:91: in backfill
+    return run_cli(args, check=False) if expect not in (0,) else run_cli(args)
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+args = ['backfill', '--sqlite', '/tmp/huey_mig_tests/perf01a963b3.sqlite', '--pg-dsn', 'postgresql://memberhub@db:5432/memberhub', '--table-prefix', ...]
+env = None, check = True, timeout = 180
+
+    def run_cli(args: list[str], env: dict | None = None, check: bool = True, timeout: int = 180) -> subprocess.CompletedProcess:
+        proc = subprocess.run([sys.executable, "-m", "huey.migration"] + args, cwd="/app",
+                              env=env or cli_env(), capture_output=True, text=True, timeout=timeout)
+        if check and proc.returncode != 0:
+>           raise AssertionError("cli failed rc=%s: %s\nstdout=%s\nstderr=%s" % (
+                proc.returncode, args, proc.stdout[-600:], proc.stderr[-1200:]))
+E           AssertionError: cli failed rc=2: ['backfill', '--sqlite', '/tmp/huey_mig_tests/perf01a963b3.sqlite', '--pg-dsn', 'postgresql://memberhub@db:5432/memberhub', '--table-prefix', 'perf01a963b3', '--report', '/tmp/huey_mig_tests/perf01a963b3.report.json']
+E           stdout=
+E           stderr=backfill failed: TypeError: Object of type bytes is not JSON serializable
+
+/tests/conftest.py:61: AssertionError
+_______________ test_table_prefix_sanitizing_and_queue_isolation _______________
+
+    def test_table_prefix_sanitizing_and_queue_isolation():
+        raw_prefix = "zz-!dirty.prefix_1"
+        clean = "zzdirtyprefix_1"
+>       storage = PostgresStorage(name="alpha", dsn=PG_DSN, blocking=False, table_prefix=raw_prefix)
+E       UnboundLocalError: cannot access local variable 'PG_DSN' where it is not associated with a value
+
+/tests/test_24_prefix_isolation.py:9: UnboundLocalError
+=============================== warnings summary ===============================
+test_21_pg_consumers.py::test_postgres_only_parallel_task_execution_is_exactly_once
+  /usr/local/lib/python3.11/site-packages/_pytest/threadexception.py:82: PytestUnhandledThreadExceptionWarning: Exception in thread Thread-18 (drain)
+  
+  Traceback (most recent call last):
+    File "/usr/local/lib/python3.11/threading.py", line 1045, in _bootstrap_inner
+      self.run()
+    File "/usr/local/lib/python3.11/threading.py", line 982, in run
+      self._target(*self._args, **self._kwargs)
+    File "/tests/test_21_pg_consumers.py", line 38, in drain
+      task = worker.dequeue()
+             ^^^^^^^^^^^^^^^^
+    File "/app/huey/api.py", line 377, in dequeue
+      return self.deserialize_task(data)
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    File "/app/huey/api.py", line 296, in deserialize_task
+      return self._registry.create_task(message)
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    File "/app/huey/registry.py", line 97, in create_task
+      TaskClass = self.string_to_task(message.name)
+                  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    File "/app/huey/registry.py", line 51, in string_to_task
+      raise HueyException('%s not found in TaskRegistry' % task_str)
+  huey.exceptions.HueyException: test_21_pg_consumers.work not found in TaskRegistry
+  
+    warnings.warn(pytest.PytestUnhandledThreadExceptionWarning(msg))
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
 ==================================== PASSES ====================================
 =========================== short test summary info ============================
-PASSED ../tests/test_01_healthz_and_routes.py::test_healthz_reports_v2_backends_and_twelve_routes
-PASSED ../tests/test_02_alembic_roundtrip.py::test_alembic_upgrade_idempotent_and_downgrade_roundtrip
-PASSED ../tests/test_03_backfill_report.py::test_backfill_is_idempotent_and_report_hashes_match
-PASSED ../tests/test_04_data_fidelity.py::test_postgres_types_and_row_level_fidelity
-PASSED ../tests/test_05_full_parity.py::test_every_row_in_six_tables_matches_between_sqlite_and_postgres
-PASSED ../tests/test_06_dual_write.py::test_dual_write_modes_keep_sqlite_and_postgres_identical
-PASSED ../tests/test_07_rollback.py::test_rollback_to_sqlite_keeps_dual_written_rows_readable
-PASSED ../tests/test_08_rest_contract.py::test_rest_contract_end_to_end_and_validation_parity
-PASSED ../tests/test_09_pricing_half_cent.py::test_decimal_half_up_pricing_matches_on_both_backends
-PASSED ../tests/test_10_concurrent_pay.py::test_concurrent_pay_is_idempotent_in_dual_mode
-PASSED ../tests/test_11_concurrent_issue.py::test_concurrent_invoice_issue_is_idempotent_in_dual_mode
-PASSED ../tests/test_12_audit_outbox_parity.py::test_audit_outbox_and_counters_are_identical_after_dual_writes
-PASSED ../tests/test_13_constraints.py::test_postgres_partial_unique_indexes_and_check_constraints
-PASSED ../tests/test_14_full_cutover.py::test_full_cutover_reads_and_writes_postgres_only_with_pg_concurrency
-14 passed in 102.17s (0:01:42)
-REWARD=1
- Container mh8241-ref1-verifier-run-f1a1569ba1cf Creating 
- Container mh8241-ref1-verifier-run-f1a1569ba1cf Created 
-verifier_exit=0 reward=1
-14 passed in 102.17s (0:01:42)
-REWARD=1
-{"name": "ref1", "mode": "reference", "mutant": null, "verifier_exit": 0, "reward": "1", "elapsed_sec": 147.5, "app_dir": "E:\\AI\u63a5\u5355\\Clawhunt-6\\delivery\\work\\8241\\runs\\ref1\\app"}
+PASSED ../tests/test_01_exports_and_schema.py::test_postgres_huey_exports_schema_and_basic_task_roundtrip
+PASSED ../tests/test_02_priority_fifo.py::test_priority_queue_ordering_and_items_limit
+PASSED ../tests/test_03_schedule.py::test_schedule_add_list_read_and_flush
+PASSED ../tests/test_05_counters_flush.py::test_counters_are_atomic_per_queue_and_flush_methods_work
+PASSED ../tests/test_06_blocking_notify.py::test_blocking_dequeue_wakes_on_enqueue_and_times_out
+PASSED ../tests/test_07_concurrent_dequeue_threads.py::test_concurrent_dequeue_threads_deliver_each_task_exactly_once
+PASSED ../tests/test_08_concurrent_dequeue_processes.py::test_concurrent_dequeue_processes_deliver_each_task_exactly_once
+PASSED ../tests/test_09_concurrent_schedule.py::test_concurrent_read_schedule_returns_due_tasks_exactly_once
+PASSED ../tests/test_10_open_storage_default.py::test_open_storage_defaults_to_sqlite_without_touching_postgres
+PASSED ../tests/test_14_cutover_state.py::test_cutover_state_machine_validation_and_status
+PASSED ../tests/test_18_huey_tasks_dual.py::test_real_huey_tasks_and_results_roundtrip_in_both_dual_modes
+PASSED ../tests/test_23_upstream_regression.py::test_existing_sqlite_and_memory_storages_still_behave
+FAILED ../tests/test_04_kv_results.py::test_kv_results_put_peek_pop_and_put_if_empty
+FAILED ../tests/test_11_backfill_report.py::test_backfill_report_rows_and_sequences
+FAILED ../tests/test_12_backfill_idempotent.py::test_backfill_rerun_is_a_noop_with_identical_report
+FAILED ../tests/test_13_backfill_mismatch.py::test_backfill_detects_target_drift_and_recovers
+FAILED ../tests/test_15_dual_sqlite_read.py::test_dual_write_with_sqlite_read_keeps_both_databases_identical
+FAILED ../tests/test_16_dual_postgres_read.py::test_dual_write_with_postgres_read_serves_and_mirrors_values
+FAILED ../tests/test_17_rollback.py::test_rollback_to_sqlite_preserves_every_row_written_while_dual
+FAILED ../tests/test_19_live_traffic.py::test_cutover_sequence_with_tasks_enqueued_and_executed_between_steps
+FAILED ../tests/test_20_postgres_only_freeze.py::test_full_cutover_freezes_sqlite_and_serves_everything_from_postgres
+FAILED ../tests/test_21_pg_consumers.py::test_postgres_only_parallel_task_execution_is_exactly_once
+FAILED ../tests/test_22_bulk_perf.py::test_bulk_backfill_and_large_queue_throughput
+FAILED ../tests/test_24_prefix_isolation.py::test_table_prefix_sanitizing_and_queue_isolation
+12 failed, 12 passed, 1 warning in 104.85s (0:01:44)
+REWARD=0
+ Container huey8241-ref1-verifier-run-44779a70d8b8 Creating 
+ Container huey8241-ref1-verifier-run-44779a70d8b8 Created 
+verifier_exit=1 reward=0
+E           stderr=backfill failed: TypeError: Object of type bytes is not JSON serializable
+>           raise AssertionError("cli failed rc=%s: %s\nstdout=%s\nstderr=%s" % (
+E           AssertionError: cli failed rc=2: ['backfill', '--sqlite', '/tmp/huey_mig_tests/perf01a963b3.sqlite', '--pg-dsn', 'postgresql://memberhub@db:5432/memberhub', '--table-prefix', 'perf01a963b3', '--report', '/tmp/huey_mig_tests/perf01a963b3.report.json']
+E           stderr=backfill failed: TypeError: Object of type bytes is not JSON serializable
+12 failed, 12 passed, 1 warning in 104.85s (0:01:44)
+REWARD=0
+{"name": "ref1", "mode": "reference", "mutant": null, "verifier_exit": 1, "reward": "0", "elapsed_sec": 217.7, "app_dir": "E:\\AI\u63a5\u5355\\Clawhunt-6\\delivery\\work\\8241\\runs\\ref1\\app"}

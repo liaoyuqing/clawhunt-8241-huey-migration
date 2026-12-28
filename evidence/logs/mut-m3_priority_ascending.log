@@ -1,0 +1,105 @@
+$ docker compose -f E:\AI接单\Clawhunt-6\delivery\work\8241\task\environment\docker-compose.yaml -p huey8241-mut-m3_priority_ascending up -d --wait
+$ docker compose run --rm --no-deps -T -v <solution>:/solution:ro --entrypoint bash verifier /solution/solve.sh
+postgres storage + migration tooling installed 3.1.0
+reference solution installed
+ Container huey8241-mut-m3_priority_ascending-verifier-run-30e323e97897 Creating 
+ Container huey8241-mut-m3_priority_ascending-verifier-run-30e323e97897 Created 
+$ apply mutant m3_priority_ascending
+{"mutant": "m3_priority_ascending", "file": "huey/storage.py", "description": "dequeue orders priority ascending instead of descending"}
+$ docker compose run --rm --no-deps -T verifier
+.F............F.........                                                 [100%]
+=================================== FAILURES ===================================
+_________________ test_priority_queue_ordering_and_items_limit _________________
+
+    def test_priority_queue_ordering_and_items_limit():
+        storage = PostgresStorage(name="pq", dsn=PG_DSN, blocking=False, table_prefix=uid("p"))
+        try:
+            storage.enqueue(b"a", priority=0)
+            storage.enqueue(b"b", priority=5)
+            storage.enqueue(b"c", priority=5)
+            storage.enqueue(b"d", priority=-2)
+            storage.enqueue(b"e", priority=10)
+            assert storage.queue_size() == 5
+            assert storage.enqueued_items() == [b"e", b"b", b"c", b"a", b"d"]
+            assert storage.enqueued_items(2) == [b"e", b"b"]
+>           assert [storage.dequeue() for _ in range(5)] == [b"e", b"b", b"c", b"a", b"d"]
+E           AssertionError: assert [b'd', b'a', b'b', b'c', b'e'] == [b'e', b'b', b'c', b'a', b'd']
+E             
+E             At index 0 diff: b'd' != b'e'
+E             Use -v to get more diff
+
+/tests/test_02_priority_fifo.py:17: AssertionError
+_______ test_dual_write_with_sqlite_read_keeps_both_databases_identical ________
+
+    def test_dual_write_with_sqlite_read_keeps_both_databases_identical():
+        case = Case("d15").empty_db()
+        case.backfill()
+        case.cutover("sqlite", "dual")
+        storage = case.store(name="app")
+        try:
+            storage.enqueue(b"dual-1", priority=4)
+            storage.enqueue(b"dual-2")
+            storage.add_to_schedule(b"sched-1", now())
+            storage.put_data(b"res-1", b"val-1", is_result=True)
+            assert storage.incr(b"cnt", 3) == 3
+            assert storage.put_if_empty(b"lock-1", b"owner") is True
+            assert storage.put_if_empty(b"lock-1", b"other") is False
+            assert storage.peek_data(b"res-1") == b"val-1"
+            assert storage.pop_data(b"res-1") == b"val-1"
+>           assert storage.dequeue() == b"dual-1"
+
+/tests/test_15_dual_sqlite_read.py:19: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+huey/migration.py:266: in dequeue
+    return self._mut_match("dequeue")
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+self = <huey.migration.MigratingStorage object at 0x71e529b6bfd0>
+method = 'dequeue', args = (), kwargs = {}, store = None, left = b'dual-1'
+right = b'dual-2'
+
+    def _mut_match(self, method, *args, **kwargs):
+        store = self._write_store()
+        if store is not None:
+            return getattr(store, method)(*args, **kwargs)
+        left, right = self._both(method, *args, **kwargs)
+        if left != right:
+>           raise ConfigurationError(
+                "dual-write divergence in %s: sqlite=%r postgres=%r" % (method, left, right))
+E           huey.exceptions.ConfigurationError: dual-write divergence in dequeue: sqlite=b'dual-1' postgres=b'dual-2'
+
+huey/migration.py:258: ConfigurationError
+==================================== PASSES ====================================
+=========================== short test summary info ============================
+PASSED ../tests/test_01_exports_and_schema.py::test_postgres_huey_exports_schema_and_basic_task_roundtrip
+PASSED ../tests/test_03_schedule.py::test_schedule_add_list_read_and_flush
+PASSED ../tests/test_04_kv_results.py::test_kv_results_put_peek_pop_and_put_if_empty
+PASSED ../tests/test_05_counters_flush.py::test_counters_are_atomic_per_queue_and_flush_methods_work
+PASSED ../tests/test_06_blocking_notify.py::test_blocking_dequeue_wakes_on_enqueue_and_times_out
+PASSED ../tests/test_07_concurrent_dequeue_threads.py::test_concurrent_dequeue_threads_deliver_each_task_exactly_once
+PASSED ../tests/test_08_concurrent_dequeue_processes.py::test_concurrent_dequeue_processes_deliver_each_task_exactly_once
+PASSED ../tests/test_09_concurrent_schedule.py::test_concurrent_read_schedule_returns_due_tasks_exactly_once
+PASSED ../tests/test_10_open_storage_default.py::test_open_storage_defaults_to_sqlite_without_touching_postgres
+PASSED ../tests/test_11_backfill_report.py::test_backfill_report_rows_and_sequences
+PASSED ../tests/test_12_backfill_idempotent.py::test_backfill_rerun_is_a_noop_with_identical_report
+PASSED ../tests/test_13_backfill_mismatch.py::test_prepare_dual_live_writes_backfill_superset_and_tamper_mismatch
+PASSED ../tests/test_14_cutover_state.py::test_cutover_state_machine_validation_and_status
+PASSED ../tests/test_16_dual_postgres_read.py::test_dual_write_with_postgres_read_serves_and_mirrors_values
+PASSED ../tests/test_17_rollback.py::test_rollback_to_sqlite_preserves_every_row_written_while_dual
+PASSED ../tests/test_18_huey_tasks_dual.py::test_real_huey_tasks_and_results_roundtrip_in_both_dual_modes
+PASSED ../tests/test_19_live_traffic.py::test_cutover_sequence_with_tasks_enqueued_and_executed_between_steps
+PASSED ../tests/test_20_postgres_only_freeze.py::test_full_cutover_freezes_sqlite_and_serves_everything_from_postgres
+PASSED ../tests/test_21_pg_consumers.py::test_postgres_only_parallel_task_execution_is_exactly_once
+PASSED ../tests/test_22_bulk_perf.py::test_bulk_backfill_and_large_queue_throughput
+PASSED ../tests/test_23_online_backfill_concurrent.py::test_backfill_is_safe_while_dual_writes_are_in_flight
+PASSED ../tests/test_24_prefix_isolation.py::test_table_prefix_sanitizing_and_queue_isolation
+FAILED ../tests/test_02_priority_fifo.py::test_priority_queue_ordering_and_items_limit
+FAILED ../tests/test_15_dual_sqlite_read.py::test_dual_write_with_sqlite_read_keeps_both_databases_identical
+2 failed, 22 passed in 247.29s (0:04:07)
+REWARD=0
+ Container huey8241-mut-m3_priority_ascending-verifier-run-5a27f1476a58 Creating 
+ Container huey8241-mut-m3_priority_ascending-verifier-run-5a27f1476a58 Created 
+verifier_exit=1 reward=0
+2 failed, 22 passed in 247.29s (0:04:07)
+REWARD=0
+{"name": "mut-m3_priority_ascending", "mode": "mutant", "mutant": "m3_priority_ascending", "verifier_exit": 1, "reward": "0", "elapsed_sec": 275.6, "app_dir": "E:\\AI\u63a5\u5355\\Clawhunt-6\\delivery\\work\\8241\\runs\\mut-m3_priority_ascending\\app"}

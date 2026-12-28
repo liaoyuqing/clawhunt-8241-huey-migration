@@ -1,0 +1,11 @@
+--- a/huey/storage.py
++++ b/huey/storage.py
+@@ -1268,7 +1268,7 @@
+             curs.execute('insert into {t} as c (queue, key, value) '
+                          'values (%s, %s, %s) '
+                          'on conflict (queue, key) do update set '
+-                         'value = c.value + excluded.value '
++                         'value = excluded.value '
+                          'returning value'.format(t=self.table_counter),
+                          (self.name, self._key(key), amount))
+             return curs.fetchone()[0]

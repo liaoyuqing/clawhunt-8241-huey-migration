@@ -1,0 +1,9 @@
+{
+  "name": "mut-m8_dual_skips_postgres",
+  "mode": "mutant",
+  "mutant": "m8_dual_skips_postgres",
+  "verifier_exit": 1,
+  "reward": "0",
+  "elapsed_sec": 198.3,
+  "app_dir": "E:\\AI\u63a5\u5355\\Clawhunt-6\\delivery\\work\\8241\\runs\\mut-m8_dual_skips_postgres\\app"
+}

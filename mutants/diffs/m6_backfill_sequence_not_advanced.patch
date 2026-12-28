@@ -1,0 +1,14 @@
+--- a/huey/migration.py
++++ b/huey/migration.py
+@@ -506,10 +506,7 @@
+                     cur.execute(sql, params)
+                     inserted[table] += cur.rowcount if cur.rowcount > 0 else 0
+             for table in ("task", "schedule"):
+-                seq = _pg_table(simport, table) + "_id_seq"
+-                cur.execute("select coalesce(max(id), 0) from %s" % _pg_table(simport, table))
+-                max_id = int(cur.fetchone()[0])
+-                _set_sequence(cur, seq, max_id)
++                pass  # mutant: sequences not advanced after backfill
+         conn.commit()
+ 
+     with psycopg.connect(pg_dsn, autocommit=True) as conn:

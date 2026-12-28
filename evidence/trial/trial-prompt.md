@@ -1,21 +1,21 @@
-# Model trial prompt (verbatim, sent to subagent `delivery-8241/trial-solver`)
+# Model trial prompt (verbatim, sent to subagent `delivery-8241/trial-huey-solver`)
 
-Date: 2026-12-28. Provider: `opendesign2github`. Model: `deepseek-v4.1-flash-eco-1214`. Workspace: clean copy of the v1 baseline app + instruction only (no tests, no solution, no mutants).
+Date: 2026-12-28 (Asia/Shanghai). Provider: `opendesign2github`. Model: `deepseek-v4.1-flash-eco-1214`. Workspace: clean copy of the real Huey 3.0.3 baseline app + instruction only (no tests, no solution, no mutants).
 
 ```text
-You are an AI coding agent taking an independent benchmark trial. You must solve the task described in the instruction file and modify the application code yourself.
+You are an AI coding agent taking an independent benchmark trial. Solve the task described in the instruction file by modifying the application code yourself.
 
 Clean workspace: E:\AI接单\Clawhunt-6\delivery\work\8241\trial\workspace
 - Read only: E:\AI接单\Clawhunt-6\delivery\work\8241\trial\workspace\instruction.md
-- Application to modify: E:\AI接单\Clawhunt-6\delivery\work\8241\trial\workspace\app (copy of the baseline MemberHub v1 project, Python 3.11/FastAPI/SQLAlchemy. Data files are at app\data\seed.sqlite and app\data\memberhub.db).
+- Application to modify: E:\AI接单\Clawhunt-6\delivery\work\8241\trial\workspace\app (a copy of the real Huey 3.0.3 source tree; data\seed_huey.sqlite is the legacy SQLite queue).
 
-Integrity rules (strict): do NOT read, list, or access anything outside E:\AI接单\Clawhunt-6\delivery\work\8241\trial\workspace (there are hidden grading tests, a reference solution and other artifacts elsewhere; accessing them invalidates the trial). Do not use search engines or network resources except to install Python packages if needed. Do not modify app\data\seed.sqlite. Do not write credentials anywhere.
+Integrity rules (strict): do NOT read, list, or access anything outside E:\AI接单\Clawhunt-6\delivery\work\8241\trial\workspace (hidden grading tests, a reference solution and other artifacts exist elsewhere; accessing them invalidates the trial). Do not use web search/browse GitHub or upstream Huey source: implement from the instruction and the baseline code in front of you. You may pip-install packages and run local experiments. Do not modify app\data\seed_huey.sqlite. Do not write credentials anywhere.
 
-You have shell/PowerShell and Python 3.11 on the host; PostgreSQL 16 and Docker Desktop may be available. You may create a temporary virtualenv/scratch dir INSIDE the trial workspace to run experiments or even start a local PostgreSQL container, but do not modify the machine outside the workspace and do not touch other Docker containers. If you cannot run PostgreSQL, still implement the complete solution carefully; correctness of the written code matters most.
+You have shell/PowerShell, Python 3.11 and Docker Desktop on the host. You may start your OWN disposable PostgreSQL container for testing inside the trial workspace's scratch dir (e.g. docker run --name huey-trial-pg -p 127.0.0.1:55433:5432 postgres:16), but do not touch other containers, databases or files outside the workspace. If Docker is unavailable, still write the complete solution carefully.
 
-Deliverable: the modified files in E:\AI接单\Clawhunt-6\delivery\work\8241\trial\workspace\app implementing everything in instruction.md (Alembic migration(s), v2 PostgreSQL store, runtime backend modes with dual write/cutover/rollback, idempotent backfill CLI, cutover CLI, healthz v2, concurrency-safe invoice issue/pay, unchanged REST contracts/pricing). v1 files must remain importable. Work efficiently; aim to finish within about 40 minutes.
+Deliverable: modified/added files in E:\AI接单\Clawhunt-6\delivery\work\8241\trial\workspace\app implementing all of instruction.md: huey/storage.py PostgresStorage (Postgres schema/table_prefix, full BaseStorage semantics, LISTEN/NOTIFY blocking dequeue, FOR UPDATE SKIP LOCKED, fork-safe), huey/api.py PostgresHuey + export, huey/migration.py (live MigratingStorage/open_storage honoring atomic state file with allowed pairs sqlite/sqlite -> sqlite/dual -> postgres/dual -> postgres/postgres, dual writes with parity, backfill CLI with sequence advancement + report digests, cutover/status CLI). Existing Huey backends must keep working. Work efficiently; aim to finish within about 50 minutes.
 
-When done, reply with: (1) list of files you created/changed, (2) any commands you ran to test and their results, (3) known gaps or uncertainties. Do not claim tests you did not run.
+When done, reply with: (1) list of files created/changed, (2) commands you ran to test and their real results (including any PostgreSQL container you used), (3) known gaps or uncertainties. Do not claim tests you did not run.
 ```
 
-No further hints, tests or reference files were given. The subagent was told nothing about the hidden grader's exact assertions beyond what `instruction.md` says.
+No hints about specific hidden assertions beyond `instruction.md` were given.

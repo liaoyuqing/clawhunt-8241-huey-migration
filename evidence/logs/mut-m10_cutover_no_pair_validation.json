@@ -1,0 +1,9 @@
+{
+  "name": "mut-m10_cutover_no_pair_validation",
+  "mode": "mutant",
+  "mutant": "m10_cutover_no_pair_validation",
+  "verifier_exit": 1,
+  "reward": "0",
+  "elapsed_sec": 297.6,
+  "app_dir": "E:\\AI\u63a5\u5355\\Clawhunt-6\\delivery\\work\\8241\\runs\\mut-m10_cutover_no_pair_validation\\app"
+}

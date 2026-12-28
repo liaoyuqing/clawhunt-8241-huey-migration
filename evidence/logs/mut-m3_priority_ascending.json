@@ -1,0 +1,9 @@
+{
+  "name": "mut-m3_priority_ascending",
+  "mode": "mutant",
+  "mutant": "m3_priority_ascending",
+  "verifier_exit": 1,
+  "reward": "0",
+  "elapsed_sec": 275.6,
+  "app_dir": "E:\\AI\u63a5\u5355\\Clawhunt-6\\delivery\\work\\8241\\runs\\mut-m3_priority_ascending\\app"
+}

@@ -1,0 +1,9 @@
+{
+  "name": "mut-m5_backfill_no_on_conflict",
+  "mode": "mutant",
+  "mutant": "m5_backfill_no_on_conflict",
+  "verifier_exit": 1,
+  "reward": "0",
+  "elapsed_sec": 261.9,
+  "app_dir": "E:\\AI\u63a5\u5355\\Clawhunt-6\\delivery\\work\\8241\\runs\\mut-m5_backfill_no_on_conflict\\app"
+}

@@ -1,0 +1,4 @@
+﻿98fac4e5a747a6f321b2025c484c6172ed95ed2d	refs/tags/3.0.3
+f5af517cb18b7909a66c8df98ca4d7c7d2e174ce	refs/tags/3.2.0
+
+baseline workspace = full huey 3.0.3 source (LICENSE kept); git tag 3.0.3 commit in repo matches 98fac4e...; upgrade capability is present in upstream tag 3.2.0 (commit f5af517...); upstream license MIT (Charles Leifer)

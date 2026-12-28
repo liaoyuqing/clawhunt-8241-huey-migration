@@ -1,9 +1,0 @@
-{
-  "name": "mut-m5_outbox_unique_removed",
-  "mode": "mutant",
-  "mutant": "m5_outbox_unique_removed",
-  "verifier_exit": 1,
-  "reward": "0",
-  "elapsed_sec": 327.4,
-  "app_dir": "E:\\AI\u63a5\u5355\\Clawhunt-6\\delivery\\work\\8241\\runs\\mut-m5_outbox_unique_removed\\app"
-}

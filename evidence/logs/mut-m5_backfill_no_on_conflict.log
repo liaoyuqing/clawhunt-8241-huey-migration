@@ -1,0 +1,178 @@
+$ docker compose -f E:\AI接单\Clawhunt-6\delivery\work\8241\task\environment\docker-compose.yaml -p huey8241-mut-m5_backfill_no_on_conflict up -d --wait
+$ docker compose run --rm --no-deps -T -v <solution>:/solution:ro --entrypoint bash verifier /solution/solve.sh
+postgres storage + migration tooling installed 3.1.0
+reference solution installed
+ Container huey8241-mut-m5_backfill_no_on_conflict-verifier-run-1e4935d6bc13 Creating 
+ Container huey8241-mut-m5_backfill_no_on_conflict-verifier-run-1e4935d6bc13 Created 
+$ apply mutant m5_backfill_no_on_conflict
+{"mutant": "m5_backfill_no_on_conflict", "file": "huey/migration.py", "description": "backfill inserts without ON CONFLICT, so a second run fails on duplicate keys"}
+$ docker compose run --rm --no-deps -T verifier
+...........FF.........F.                                                 [100%]
+=================================== FAILURES ===================================
+_____________ test_backfill_rerun_is_a_noop_with_identical_report ______________
+
+    def test_backfill_rerun_is_a_noop_with_identical_report():
+        case = Case("bi").copy_seed()
+        case.backfill()
+        first = case.report_json()
+        counts_first = {t: pg_scalar("select count(*) from %s_%s" % (case.prefix, t)) for t in SEED_COUNTS}
+    
+>       case.backfill()
+
+/tests/test_12_backfill_idempotent.py:10: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+/tests/conftest.py:91: in backfill
+    return run_cli(args, check=False) if expect not in (0,) else run_cli(args)
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+args = ['backfill', '--sqlite', '/tmp/huey_mig_tests/bib71b31b5.sqlite', '--pg-dsn', 'postgresql://memberhub@db:5432/memberhub', '--table-prefix', ...]
+env = None, check = True, timeout = 180
+
+    def run_cli(args: list[str], env: dict | None = None, check: bool = True, timeout: int = 180) -> subprocess.CompletedProcess:
+        proc = subprocess.run([sys.executable, "-m", "huey.migration"] + args, cwd="/app",
+                              env=env or cli_env(), capture_output=True, text=True, timeout=timeout)
+        if check and proc.returncode != 0:
+>           raise AssertionError("cli failed rc=%s: %s\nstdout=%s\nstderr=%s" % (
+                proc.returncode, args, proc.stdout[-600:], proc.stderr[-1200:]))
+E           AssertionError: cli failed rc=2: ['backfill', '--sqlite', '/tmp/huey_mig_tests/bib71b31b5.sqlite', '--pg-dsn', 'postgresql://memberhub@db:5432/memberhub', '--table-prefix', 'bib71b31b5', '--report', '/tmp/huey_mig_tests/bib71b31b5.report.json']
+E           stdout=
+E           stderr=backfill failed: UniqueViolation: duplicate key value violates unique constraint "bib71b31b5_task_pkey"
+E           DETAIL:  Key (id)=(1) already exists.
+
+/tests/conftest.py:61: AssertionError
+_____ test_prepare_dual_live_writes_backfill_superset_and_tamper_mismatch ______
+
+    def test_prepare_dual_live_writes_backfill_superset_and_tamper_mismatch():
+        case = Case("live").copy_seed()
+        proc = run_cli(["prepare", "--sqlite", case.sqlite, "--pg-dsn", PG_DSN,
+                        "--table-prefix", case.prefix])
+        assert proc.returncode == 0
+        assert pg_scalar("select count(*) from %s_task" % case.prefix) == 0
+        assert pg_scalar("select last_value from %s_task_id_seq" % case.prefix) == 480
+        assert pg_scalar("select last_value from %s_schedule_id_seq" % case.prefix) == 120
+    
+        case.cutover("sqlite", "dual")
+        storage = case.store(name="app")
+        try:
+            storage.enqueue(b"live-task-1", priority=100)
+            storage.enqueue(b"live-task-2", priority=5)
+            storage.add_to_schedule(b"live-sched-1", now())
+            storage.add_to_schedule(b"live-sched-2", now())
+            storage.put_data(b"live:kv:1", b"one")
+            storage.put_data(b"live:kv:2", b"two")
+            assert storage.incr(b"task-rate", 1) == 38
+        finally:
+            storage.close()
+        # dual writes before backfill already landed live rows with ids after the seed
+        assert [r["id"] for r in pg_rows(case.prefix, "task")] == [481, 482]
+        assert [r["id"] for r in pg_rows(case.prefix, "schedule")] == [121, 122]
+        assert pg_scalar("select value from %s_counter where queue='app' and key='task-rate'" % case.prefix) == 38
+    
+>       case.backfill()  # copies the 480/120/200/4 historical rows while live rows already exist
+
+/tests/test_13_backfill_mismatch.py:30: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+/tests/conftest.py:91: in backfill
+    return run_cli(args, check=False) if expect not in (0,) else run_cli(args)
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+args = ['backfill', '--sqlite', '/tmp/huey_mig_tests/live165a4bd3.sqlite', '--pg-dsn', 'postgresql://memberhub@db:5432/memberhub', '--table-prefix', ...]
+env = None, check = True, timeout = 180
+
+    def run_cli(args: list[str], env: dict | None = None, check: bool = True, timeout: int = 180) -> subprocess.CompletedProcess:
+        proc = subprocess.run([sys.executable, "-m", "huey.migration"] + args, cwd="/app",
+                              env=env or cli_env(), capture_output=True, text=True, timeout=timeout)
+        if check and proc.returncode != 0:
+>           raise AssertionError("cli failed rc=%s: %s\nstdout=%s\nstderr=%s" % (
+                proc.returncode, args, proc.stdout[-600:], proc.stderr[-1200:]))
+E           AssertionError: cli failed rc=2: ['backfill', '--sqlite', '/tmp/huey_mig_tests/live165a4bd3.sqlite', '--pg-dsn', 'postgresql://memberhub@db:5432/memberhub', '--table-prefix', 'live165a4bd3', '--report', '/tmp/huey_mig_tests/live165a4bd3.report.json']
+E           stdout=
+E           stderr=backfill failed: UniqueViolation: duplicate key value violates unique constraint "live165a4bd3_task_pkey"
+E           DETAIL:  Key (id)=(481) already exists.
+
+/tests/conftest.py:61: AssertionError
+____________ test_backfill_is_safe_while_dual_writes_are_in_flight _____________
+
+    def test_backfill_is_safe_while_dual_writes_are_in_flight():
+        case = Case("onc").copy_seed()
+        proc = run_cli(["prepare", "--sqlite", case.sqlite, "--pg-dsn", PG_DSN,
+                        "--table-prefix", case.prefix])
+        assert proc.returncode == 0
+        case.cutover("sqlite", "dual")
+    
+        errors = []
+        started = threading.Event()
+    
+        def writer():
+            from huey.migration import open_storage
+            st = open_storage(name="app", sqlite_path=case.sqlite, pg_dsn=PG_DSN,
+                              state_path=case.state, table_prefix=case.prefix)
+            started.set()
+            try:
+                for i in range(120):
+                    try:
+                        st.enqueue(("live-%04d" % i).encode(), priority=i % 3)
+                        st.add_to_schedule(("ls-%04d" % i).encode(), now())
+                        st.put_data(("lk-%04d" % i).encode(), ("lv-%04d" % i).encode())
+                        st.incr(b"live-counter", 1)
+                    except Exception as exc:  # noqa: BLE001
+                        errors.append(repr(exc))
+                        break
+            finally:
+                st.close()
+    
+        thread = threading.Thread(target=writer)
+        thread.start()
+        started.wait(5)
+        bf = subprocess.run([sys.executable, "-m", "huey.migration", "backfill", "--sqlite", case.sqlite,
+                             "--pg-dsn", PG_DSN, "--table-prefix", case.prefix, "--report", case.report],
+                            cwd="/app", env=cli_env(), capture_output=True, text=True, timeout=120)
+        thread.join(60)
+        assert not thread.is_alive()
+        assert not errors, errors
+>       assert bf.returncode == 0, bf.stderr[-800:]
+E       AssertionError: backfill failed: UniqueViolation: duplicate key value violates unique constraint "oncb7ff1fcf_task_pkey"
+E         DETAIL:  Key (id)=(481) already exists.
+E         
+E       assert 2 == 0
+E        +  where 2 = CompletedProcess(args=['/usr/local/bin/python', '-m', 'huey.migration', 'backfill', '--sqlite', '/tmp/huey_mig_tests/o...on: duplicate key value violates unique constraint "oncb7ff1fcf_task_pkey"\nDETAIL:  Key (id)=(481) already exists.\n').returncode
+
+/tests/test_23_online_backfill_concurrent.py:45: AssertionError
+==================================== PASSES ====================================
+=========================== short test summary info ============================
+PASSED ../tests/test_01_exports_and_schema.py::test_postgres_huey_exports_schema_and_basic_task_roundtrip
+PASSED ../tests/test_02_priority_fifo.py::test_priority_queue_ordering_and_items_limit
+PASSED ../tests/test_03_schedule.py::test_schedule_add_list_read_and_flush
+PASSED ../tests/test_04_kv_results.py::test_kv_results_put_peek_pop_and_put_if_empty
+PASSED ../tests/test_05_counters_flush.py::test_counters_are_atomic_per_queue_and_flush_methods_work
+PASSED ../tests/test_06_blocking_notify.py::test_blocking_dequeue_wakes_on_enqueue_and_times_out
+PASSED ../tests/test_07_concurrent_dequeue_threads.py::test_concurrent_dequeue_threads_deliver_each_task_exactly_once
+PASSED ../tests/test_08_concurrent_dequeue_processes.py::test_concurrent_dequeue_processes_deliver_each_task_exactly_once
+PASSED ../tests/test_09_concurrent_schedule.py::test_concurrent_read_schedule_returns_due_tasks_exactly_once
+PASSED ../tests/test_10_open_storage_default.py::test_open_storage_defaults_to_sqlite_without_touching_postgres
+PASSED ../tests/test_11_backfill_report.py::test_backfill_report_rows_and_sequences
+PASSED ../tests/test_14_cutover_state.py::test_cutover_state_machine_validation_and_status
+PASSED ../tests/test_15_dual_sqlite_read.py::test_dual_write_with_sqlite_read_keeps_both_databases_identical
+PASSED ../tests/test_16_dual_postgres_read.py::test_dual_write_with_postgres_read_serves_and_mirrors_values
+PASSED ../tests/test_17_rollback.py::test_rollback_to_sqlite_preserves_every_row_written_while_dual
+PASSED ../tests/test_18_huey_tasks_dual.py::test_real_huey_tasks_and_results_roundtrip_in_both_dual_modes
+PASSED ../tests/test_19_live_traffic.py::test_cutover_sequence_with_tasks_enqueued_and_executed_between_steps
+PASSED ../tests/test_20_postgres_only_freeze.py::test_full_cutover_freezes_sqlite_and_serves_everything_from_postgres
+PASSED ../tests/test_21_pg_consumers.py::test_postgres_only_parallel_task_execution_is_exactly_once
+PASSED ../tests/test_22_bulk_perf.py::test_bulk_backfill_and_large_queue_throughput
+PASSED ../tests/test_24_prefix_isolation.py::test_table_prefix_sanitizing_and_queue_isolation
+FAILED ../tests/test_12_backfill_idempotent.py::test_backfill_rerun_is_a_noop_with_identical_report
+FAILED ../tests/test_13_backfill_mismatch.py::test_prepare_dual_live_writes_backfill_superset_and_tamper_mismatch
+FAILED ../tests/test_23_online_backfill_concurrent.py::test_backfill_is_safe_while_dual_writes_are_in_flight
+3 failed, 21 passed in 230.05s (0:03:50)
+REWARD=0
+ Container huey8241-mut-m5_backfill_no_on_conflict-verifier-run-1e66fe341069 Creating 
+ Container huey8241-mut-m5_backfill_no_on_conflict-verifier-run-1e66fe341069 Created 
+verifier_exit=1 reward=0
+        errors = []
+                        errors.append(repr(exc))
+        assert not errors, errors
+E       AssertionError: backfill failed: UniqueViolation: duplicate key value violates unique constraint "oncb7ff1fcf_task_pkey"
+3 failed, 21 passed in 230.05s (0:03:50)
+REWARD=0
+{"name": "mut-m5_backfill_no_on_conflict", "mode": "mutant", "mutant": "m5_backfill_no_on_conflict", "verifier_exit": 1, "reward": "0", "elapsed_sec": 261.9, "app_dir": "E:\\AI\u63a5\u5355\\Clawhunt-6\\delivery\\work\\8241\\runs\\mut-m5_backfill_no_on_conflict\\app"}

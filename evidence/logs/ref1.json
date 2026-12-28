@@ -2,8 +2,8 @@
   "name": "ref1",
   "mode": "reference",
   "mutant": null,
-  "verifier_exit": 0,
-  "reward": "1",
-  "elapsed_sec": 147.5,
+  "verifier_exit": 1,
+  "reward": "0",
+  "elapsed_sec": 217.7,
   "app_dir": "E:\\AI\u63a5\u5355\\Clawhunt-6\\delivery\\work\\8241\\runs\\ref1\\app"
 }

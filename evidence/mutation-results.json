@@ -1,140 +1,209 @@
 {
   "schema": "mutation-results-v1",
-  "killed": 8,
+  "killed": 12,
   "survived": 0,
   "mutants": {
-    "m1_drop_partial_where": {
-      "file": "migrations/versions/0001_v2_schema.py",
-      "description": "Drop WHERE deleted_at IS NULL from the live-period unique index (soft-deleted duplicates become impossible / index no longer partial)",
-      "expected_killer": "test_13_constraints",
-      "scenario": "mut-m1_drop_partial_where",
+    "m1_dequeue_no_skip_locked": {
+      "file": "huey/storage.py",
+      "description": "dequeue drops FOR UPDATE SKIP LOCKED from the task DELETE",
+      "expected_killer": "test_07/test_08 concurrent dequeue",
+      "scenario": "mut-m1_dequeue_no_skip_locked",
       "harness_exit": 1,
       "reward": "0",
       "killed": true,
       "failed_tests": [
-        "test_13_constraints.py"
+        "test_08_concurrent_dequeue_processes.py"
       ],
       "setup_errors": 0,
-      "pytest_summary": "1 failed, 13 passed in 104.96s (0:01:44)",
-      "elapsed_sec": 135.1
+      "pytest_summary": "1 failed, 23 passed in 164.68s (0:02:44)",
+      "elapsed_sec": 198.1
     },
-    "m2_backfill_no_idempotency": {
-      "file": "memberhub/ops/backfill.py",
-      "description": "Backfill loses ON CONFLICT DO NOTHING, so a second run fails on duplicate keys",
-      "expected_killer": "test_03_backfill_report (and fixture re-run)",
-      "scenario": "mut-m2_backfill_no_idempotency",
-      "harness_exit": 1,
-      "reward": "0",
-      "killed": true,
-      "failed_tests": [],
-      "setup_errors": 14,
-      "pytest_summary": "14 errors in 16.49s",
-      "elapsed_sec": 72.2
-    },
-    "m3_float_pricing": {
-      "file": "memberhub/pricing.py",
-      "description": "Replace Decimal ROUND_HALF_UP discount with binary float round() (banker's rounding)",
-      "expected_killer": "test_09_pricing_half_cent",
-      "scenario": "mut-m3_float_pricing",
+    "m2_no_pg_notify": {
+      "file": "huey/storage.py",
+      "description": "enqueue never sends pg_notify, so blocking consumers only wake on timeout",
+      "expected_killer": "test_06 blocking notify",
+      "scenario": "mut-m2_no_pg_notify",
       "harness_exit": 1,
       "reward": "0",
       "killed": true,
       "failed_tests": [
-        "test_09_pricing_half_cent.py"
+        "test_06_blocking_notify.py"
       ],
       "setup_errors": 0,
-      "pytest_summary": "1 failed, 13 passed in 96.74s (0:01:36)",
-      "elapsed_sec": 183.1
+      "pytest_summary": "1 failed, 23 passed in 200.25s (0:03:20)",
+      "elapsed_sec": 235.2
     },
-    "m4_cutover_reads_old_store": {
-      "file": "memberhub/stores.py",
-      "description": "Read backend ignores postgres and always reads the old SQLite store",
-      "expected_killer": "test_14_full_cutover",
-      "scenario": "mut-m4_cutover_reads_old_store",
+    "m3_priority_ascending": {
+      "file": "huey/storage.py",
+      "description": "dequeue orders priority ascending instead of descending",
+      "expected_killer": "test_02 priority ordering",
+      "scenario": "mut-m3_priority_ascending",
       "harness_exit": 1,
       "reward": "0",
       "killed": true,
       "failed_tests": [
-        "test_14_full_cutover.py"
+        "test_02_priority_fifo.py",
+        "test_15_dual_sqlite_read.py"
       ],
       "setup_errors": 0,
-      "pytest_summary": "1 failed, 13 passed in 128.10s (0:02:08)",
-      "elapsed_sec": 200.6
+      "pytest_summary": "2 failed, 22 passed in 247.29s (0:04:07)",
+      "elapsed_sec": 280.6
     },
-    "m5_outbox_unique_removed": {
-      "file": "migrations/versions/0001_v2_schema.py",
-      "description": "Remove uniqueness from the outbox dedupe index",
-      "expected_killer": "test_13_constraints",
-      "scenario": "mut-m5_outbox_unique_removed",
+    "m4_schedule_time_shift": {
+      "file": "huey/storage.py",
+      "description": "Postgres add_to_schedule stores timestamps one hour in the future",
+      "expected_killer": "test_03 schedule semantics (and dual parity)",
+      "scenario": "mut-m4_schedule_time_shift",
       "harness_exit": 1,
       "reward": "0",
       "killed": true,
       "failed_tests": [
-        "test_13_constraints.py"
+        "test_03_schedule.py",
+        "test_09_concurrent_schedule.py",
+        "test_13_backfill_mismatch.py",
+        "test_15_dual_sqlite_read.py",
+        "test_16_dual_postgres_read.py",
+        "test_17_rollback.py",
+        "test_23_online_backfill_concurrent.py"
       ],
       "setup_errors": 0,
-      "pytest_summary": "1 failed, 13 passed in 262.16s (0:04:22)",
-      "elapsed_sec": 345.5
+      "pytest_summary": "7 failed, 17 passed in 345.77s (0:05:45)",
+      "elapsed_sec": 404.7
     },
-    "m6_downgrade_leaves_tables": {
-      "file": "migrations/versions/0001_v2_schema.py",
-      "description": "downgrade base forgets to drop audit_events, outbox_events and counters",
-      "expected_killer": "test_02_alembic_roundtrip",
-      "scenario": "mut-m6_downgrade_leaves_tables",
+    "m5_backfill_no_on_conflict": {
+      "file": "huey/migration.py",
+      "description": "backfill inserts without ON CONFLICT, so a second run fails on duplicate keys",
+      "expected_killer": "test_12 backfill idempotent",
+      "scenario": "mut-m5_backfill_no_on_conflict",
       "harness_exit": 1,
       "reward": "0",
       "killed": true,
       "failed_tests": [
-        "test_02_alembic_roundtrip.py",
-        "test_03_backfill_report.py",
-        "test_04_data_fidelity.py",
-        "test_05_full_parity.py",
-        "test_06_dual_write.py",
-        "test_07_rollback.py",
-        "test_08_rest_contract.py",
-        "test_09_pricing_half_cent.py",
-        "test_10_concurrent_pay.py",
-        "test_11_concurrent_issue.py",
-        "test_12_audit_outbox_parity.py",
-        "test_13_constraints.py",
-        "test_14_full_cutover.py"
+        "test_12_backfill_idempotent.py",
+        "test_13_backfill_mismatch.py",
+        "test_23_online_backfill_concurrent.py"
       ],
       "setup_errors": 0,
-      "pytest_summary": "13 failed, 1 passed in 106.78s (0:01:46)",
-      "elapsed_sec": 229.8
+      "pytest_summary": "3 failed, 21 passed in 230.05s (0:03:50)",
+      "elapsed_sec": 268.2
     },
-    "m7_rename_contract_field": {
-      "file": "memberhub/service.py",
-      "description": "Rename the invoice payload field amount_cents to amount",
-      "expected_killer": "test_08_rest_contract (and test_14)",
-      "scenario": "mut-m7_rename_contract_field",
+    "m6_backfill_sequence_not_advanced": {
+      "file": "huey/migration.py",
+      "description": "backfill does not advance the task/schedule id sequences after copying explicit ids",
+      "expected_killer": "test_11 sequences / post-backfill enqueue",
+      "scenario": "mut-m6_backfill_sequence_not_advanced",
       "harness_exit": 1,
       "reward": "0",
       "killed": true,
       "failed_tests": [
-        "test_08_rest_contract.py",
-        "test_09_pricing_half_cent.py",
-        "test_10_concurrent_pay.py",
-        "test_11_concurrent_issue.py",
-        "test_12_audit_outbox_parity.py",
-        "test_14_full_cutover.py"
+        "test_11_backfill_report.py",
+        "test_22_bulk_perf.py"
       ],
       "setup_errors": 0,
-      "pytest_summary": "6 failed, 8 passed in 189.65s (0:03:09)",
-      "elapsed_sec": 299.7
+      "pytest_summary": "2 failed, 22 passed in 126.66s (0:02:06)",
+      "elapsed_sec": 156.4
     },
-    "m8_truncate_backfill": {
-      "file": "memberhub/ops/backfill.py",
-      "description": "Backfill silently truncates audit_events to 2500 rows",
-      "expected_killer": "test_03_backfill_report / test_05_full_parity",
-      "scenario": "mut-m8_truncate_backfill",
+    "m7_backfill_truncates_kv": {
+      "file": "huey/migration.py",
+      "description": "prepare skips sequence pre-seeding, so dual writes after prepare allocate colliding ids",
+      "expected_killer": "test_23_online_backfill / test_13 live scenario",
+      "scenario": "mut-m7_backfill_truncates_kv",
       "harness_exit": 1,
       "reward": "0",
       "killed": true,
-      "failed_tests": [],
-      "setup_errors": 14,
-      "pytest_summary": "14 errors in 47.74s",
-      "elapsed_sec": 114.4
+      "failed_tests": [
+        "test_13_backfill_mismatch.py",
+        "test_23_online_backfill_concurrent.py"
+      ],
+      "setup_errors": 0,
+      "pytest_summary": "2 failed, 22 passed in 143.76s (0:02:23)",
+      "elapsed_sec": 169.1
+    },
+    "m8_dual_skips_postgres": {
+      "file": "huey/migration.py",
+      "description": "dual write only writes SQLite and pretends the PG side succeeded",
+      "expected_killer": "test_15/test_16 dual parity",
+      "scenario": "mut-m8_dual_skips_postgres",
+      "harness_exit": 1,
+      "reward": "0",
+      "killed": true,
+      "failed_tests": [
+        "test_13_backfill_mismatch.py",
+        "test_15_dual_sqlite_read.py",
+        "test_16_dual_postgres_read.py",
+        "test_17_rollback.py",
+        "test_18_huey_tasks_dual.py",
+        "test_19_live_traffic.py"
+      ],
+      "setup_errors": 0,
+      "pytest_summary": "6 failed, 18 passed in 178.64s (0:02:58)",
+      "elapsed_sec": 202.2
+    },
+    "m9_read_always_sqlite": {
+      "file": "huey/migration.py",
+      "description": "read backend ignores the state file and always reads SQLite",
+      "expected_killer": "test_20/test_21 postgres-only reads",
+      "scenario": "mut-m9_read_always_sqlite",
+      "harness_exit": 1,
+      "reward": "0",
+      "killed": true,
+      "failed_tests": [
+        "test_20_postgres_only_freeze.py",
+        "test_22_bulk_perf.py"
+      ],
+      "setup_errors": 0,
+      "pytest_summary": "2 failed, 22 passed in 349.69s (0:05:49)",
+      "elapsed_sec": 398.5
+    },
+    "m10_cutover_no_pair_validation": {
+      "file": "huey/migration.py",
+      "description": "state validation accepts unsupported read/write pairs",
+      "expected_killer": "test_14 cutover state machine",
+      "scenario": "mut-m10_cutover_no_pair_validation",
+      "harness_exit": 1,
+      "reward": "0",
+      "killed": true,
+      "failed_tests": [
+        "test_14_cutover_state.py"
+      ],
+      "setup_errors": 0,
+      "pytest_summary": "1 failed, 23 passed in 268.25s (0:04:28)",
+      "elapsed_sec": 310.5
+    },
+    "m11_put_if_empty_overwrites": {
+      "file": "huey/storage.py",
+      "description": "put_if_empty upserts and always reports success, overwriting the existing owner",
+      "expected_killer": "test_04/test_15/test_16 put_if_empty",
+      "scenario": "mut-m11_put_if_empty_overwrites",
+      "harness_exit": 1,
+      "reward": "0",
+      "killed": true,
+      "failed_tests": [
+        "test_04_kv_results.py",
+        "test_15_dual_sqlite_read.py"
+      ],
+      "setup_errors": 0,
+      "pytest_summary": "2 failed, 22 passed in 243.39s (0:04:03)",
+      "elapsed_sec": 298.4
+    },
+    "m12_incr_overwrites": {
+      "file": "huey/storage.py",
+      "description": "counter upsert overwrites with the increment amount instead of adding",
+      "expected_killer": "test_05 counters (and counter parity)",
+      "scenario": "mut-m12_incr_overwrites",
+      "harness_exit": 1,
+      "reward": "0",
+      "killed": true,
+      "failed_tests": [
+        "test_05_counters_flush.py",
+        "test_13_backfill_mismatch.py",
+        "test_16_dual_postgres_read.py",
+        "test_22_bulk_perf.py",
+        "test_23_online_backfill_concurrent.py"
+      ],
+      "setup_errors": 0,
+      "pytest_summary": "5 failed, 19 passed in 374.24s (0:06:14)",
+      "elapsed_sec": 426.2
     }
   }
 }
