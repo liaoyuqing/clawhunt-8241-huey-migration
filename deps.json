@@ -1,0 +1,156 @@
+{
+  "schema": "milestone-deps-v1",
+  "nodes": [
+    {
+      "id": "M0",
+      "title": "Baseline frozen and deterministic seed",
+      "depends_on": [],
+      "parallel_group": "P0",
+      "checkpoint": "python tools/checkpoint.py M0",
+      "inputs": [
+        "environment/app (v1 MemberHub)",
+        "scripts/gen_seed.py"
+      ],
+      "outputs": [
+        "data/seed.sqlite",
+        "data/memberhub.db"
+      ]
+    },
+    {
+      "id": "M1",
+      "title": "PostgreSQL v2 schema via Alembic",
+      "depends_on": [
+        "M0"
+      ],
+      "parallel_group": "P1",
+      "checkpoint": "python tools/checkpoint.py M1",
+      "inputs": [
+        "environment/app",
+        "instruction.md"
+      ],
+      "outputs": [
+        "alembic.ini",
+        "migrations/env.py",
+        "migrations/versions/0001_v2_schema.py",
+        "memberhub/v2_models.py",
+        "memberhub/pg_store.py"
+      ]
+    },
+    {
+      "id": "M2",
+      "title": "Idempotent verified backfill CLI",
+      "depends_on": [
+        "M0"
+      ],
+      "parallel_group": "P1",
+      "checkpoint": "python tools/checkpoint.py M2",
+      "inputs": [
+        "data/seed.sqlite",
+        "v2 schema"
+      ],
+      "outputs": [
+        "memberhub/ops/backfill.py",
+        "memberhub/ops/common.py",
+        "data/backfill_report.json"
+      ]
+    },
+    {
+      "id": "M3",
+      "title": "Dual write, cutover, rollback and concurrency",
+      "depends_on": [
+        "M1",
+        "M2"
+      ],
+      "parallel_group": "P2",
+      "checkpoint": "python tools/checkpoint.py M3",
+      "inputs": [
+        "pg_store",
+        "backfill"
+      ],
+      "outputs": [
+        "memberhub/stores.py",
+        "memberhub/ops/cutover.py",
+        "memberhub/main.py (v2)"
+      ]
+    },
+    {
+      "id": "M4",
+      "title": "Harbor packaging, reference solution and grading suite",
+      "depends_on": [
+        "M3"
+      ],
+      "parallel_group": "P3",
+      "checkpoint": "python tools/checkpoint.py M4",
+      "inputs": [
+        "v2 implementation"
+      ],
+      "outputs": [
+        "task.toml",
+        "instruction.md",
+        "environment/Dockerfile",
+        "environment/docker-compose.yaml",
+        "solution/solve.sh",
+        "tests/test_*.py (14)"
+      ]
+    },
+    {
+      "id": "M5",
+      "title": "Mutation testing, model trial, anti-cheat audit, sources",
+      "depends_on": [
+        "M4"
+      ],
+      "parallel_group": "P4",
+      "checkpoint": "python tools/checkpoint.py M5",
+      "inputs": [
+        "grading suite",
+        "trial workspace"
+      ],
+      "outputs": [
+        "mutants/*",
+        "evidence/*",
+        "sources.csv",
+        "sources-and-licenses.md"
+      ]
+    }
+  ],
+  "edges": [
+    {
+      "from": "M0",
+      "to": "M1"
+    },
+    {
+      "from": "M0",
+      "to": "M2"
+    },
+    {
+      "from": "M1",
+      "to": "M3"
+    },
+    {
+      "from": "M2",
+      "to": "M3"
+    },
+    {
+      "from": "M3",
+      "to": "M4"
+    },
+    {
+      "from": "M4",
+      "to": "M5"
+    }
+  ],
+  "parallel_groups": {
+    "P1": [
+      "M1",
+      "M2"
+    ],
+    "note": "M1 (schema) and M2 (backfill code) can be authored concurrently; M2 execution needs M1 at runtime."
+  },
+  "critical_path": [
+    "M0",
+    "M1",
+    "M3",
+    "M4",
+    "M5"
+  ]
+}

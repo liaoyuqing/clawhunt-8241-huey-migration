@@ -1,0 +1,382 @@
+EEEEEEEEEEEEEE                                                           [100%]
+==================================== ERRORS ====================================
+_____ ERROR at setup of test_healthz_reports_v2_backends_and_twelve_routes _____
+
+    @pytest.fixture(scope="session", autouse=True)
+    def prepared_environment():
+        """Run the same setup any solver would run: migrate, backfill, cut over."""
+        run_cli(["alembic", "-c", "alembic.ini", "upgrade", "head"])
+>       run_cli([sys.executable, "-m", "memberhub.ops.backfill"])
+
+/tests/conftest.py:97: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+args = ['/usr/local/bin/python', '-m', 'memberhub.ops.backfill'], check = True
+timeout = 180
+
+    def run_cli(args: list[str], check: bool = True, timeout: int = 180) -> subprocess.CompletedProcess:
+        proc = subprocess.run(args, cwd=APP, env=cli_env(), capture_output=True, text=True, timeout=timeout)
+        if check and proc.returncode != 0:
+>           raise AssertionError(
+                f"command failed ({proc.returncode}): {' '.join(args)}\nstdout: {proc.stdout[-800:]}\nstderr: {proc.stderr[-1200:]}"
+            )
+E           AssertionError: command failed (1): /usr/local/bin/python -m memberhub.ops.backfill
+E           stdout: {"report": "/app/data/backfill_report.json", "status": "mismatch", "tables": {"audit_events": {"count": 5000, "ok": false}, "counters": {"count": 5, "ok": true}, "invoices": {"count": 1000, "ok": true}, "leases": {"count": 1500, "ok": true}, "members": {"count": 2500, "ok": true}, "outbox_events": {"count": 5000, "ok": true}}}
+E           
+E           stderr:
+
+/tests/conftest.py:56: AssertionError
+__ ERROR at setup of test_alembic_upgrade_idempotent_and_downgrade_roundtrip ___
+
+    @pytest.fixture(scope="session", autouse=True)
+    def prepared_environment():
+        """Run the same setup any solver would run: migrate, backfill, cut over."""
+        run_cli(["alembic", "-c", "alembic.ini", "upgrade", "head"])
+>       run_cli([sys.executable, "-m", "memberhub.ops.backfill"])
+
+/tests/conftest.py:97: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+args = ['/usr/local/bin/python', '-m', 'memberhub.ops.backfill'], check = True
+timeout = 180
+
+    def run_cli(args: list[str], check: bool = True, timeout: int = 180) -> subprocess.CompletedProcess:
+        proc = subprocess.run(args, cwd=APP, env=cli_env(), capture_output=True, text=True, timeout=timeout)
+        if check and proc.returncode != 0:
+>           raise AssertionError(
+                f"command failed ({proc.returncode}): {' '.join(args)}\nstdout: {proc.stdout[-800:]}\nstderr: {proc.stderr[-1200:]}"
+            )
+E           AssertionError: command failed (1): /usr/local/bin/python -m memberhub.ops.backfill
+E           stdout: {"report": "/app/data/backfill_report.json", "status": "mismatch", "tables": {"audit_events": {"count": 5000, "ok": false}, "counters": {"count": 5, "ok": true}, "invoices": {"count": 1000, "ok": true}, "leases": {"count": 1500, "ok": true}, "members": {"count": 2500, "ok": true}, "outbox_events": {"count": 5000, "ok": true}}}
+E           
+E           stderr:
+
+/tests/conftest.py:56: AssertionError
+____ ERROR at setup of test_backfill_is_idempotent_and_report_hashes_match _____
+
+    @pytest.fixture(scope="session", autouse=True)
+    def prepared_environment():
+        """Run the same setup any solver would run: migrate, backfill, cut over."""
+        run_cli(["alembic", "-c", "alembic.ini", "upgrade", "head"])
+>       run_cli([sys.executable, "-m", "memberhub.ops.backfill"])
+
+/tests/conftest.py:97: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+args = ['/usr/local/bin/python', '-m', 'memberhub.ops.backfill'], check = True
+timeout = 180
+
+    def run_cli(args: list[str], check: bool = True, timeout: int = 180) -> subprocess.CompletedProcess:
+        proc = subprocess.run(args, cwd=APP, env=cli_env(), capture_output=True, text=True, timeout=timeout)
+        if check and proc.returncode != 0:
+>           raise AssertionError(
+                f"command failed ({proc.returncode}): {' '.join(args)}\nstdout: {proc.stdout[-800:]}\nstderr: {proc.stderr[-1200:]}"
+            )
+E           AssertionError: command failed (1): /usr/local/bin/python -m memberhub.ops.backfill
+E           stdout: {"report": "/app/data/backfill_report.json", "status": "mismatch", "tables": {"audit_events": {"count": 5000, "ok": false}, "counters": {"count": 5, "ok": true}, "invoices": {"count": 1000, "ok": true}, "leases": {"count": 1500, "ok": true}, "members": {"count": 2500, "ok": true}, "outbox_events": {"count": 5000, "ok": true}}}
+E           
+E           stderr:
+
+/tests/conftest.py:56: AssertionError
+_________ ERROR at setup of test_postgres_types_and_row_level_fidelity _________
+
+    @pytest.fixture(scope="session", autouse=True)
+    def prepared_environment():
+        """Run the same setup any solver would run: migrate, backfill, cut over."""
+        run_cli(["alembic", "-c", "alembic.ini", "upgrade", "head"])
+>       run_cli([sys.executable, "-m", "memberhub.ops.backfill"])
+
+/tests/conftest.py:97: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+args = ['/usr/local/bin/python', '-m', 'memberhub.ops.backfill'], check = True
+timeout = 180
+
+    def run_cli(args: list[str], check: bool = True, timeout: int = 180) -> subprocess.CompletedProcess:
+        proc = subprocess.run(args, cwd=APP, env=cli_env(), capture_output=True, text=True, timeout=timeout)
+        if check and proc.returncode != 0:
+>           raise AssertionError(
+                f"command failed ({proc.returncode}): {' '.join(args)}\nstdout: {proc.stdout[-800:]}\nstderr: {proc.stderr[-1200:]}"
+            )
+E           AssertionError: command failed (1): /usr/local/bin/python -m memberhub.ops.backfill
+E           stdout: {"report": "/app/data/backfill_report.json", "status": "mismatch", "tables": {"audit_events": {"count": 5000, "ok": false}, "counters": {"count": 5, "ok": true}, "invoices": {"count": 1000, "ok": true}, "leases": {"count": 1500, "ok": true}, "members": {"count": 2500, "ok": true}, "outbox_events": {"count": 5000, "ok": true}}}
+E           
+E           stderr:
+
+/tests/conftest.py:56: AssertionError
+_ ERROR at setup of test_every_row_in_six_tables_matches_between_sqlite_and_postgres _
+
+    @pytest.fixture(scope="session", autouse=True)
+    def prepared_environment():
+        """Run the same setup any solver would run: migrate, backfill, cut over."""
+        run_cli(["alembic", "-c", "alembic.ini", "upgrade", "head"])
+>       run_cli([sys.executable, "-m", "memberhub.ops.backfill"])
+
+/tests/conftest.py:97: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+args = ['/usr/local/bin/python', '-m', 'memberhub.ops.backfill'], check = True
+timeout = 180
+
+    def run_cli(args: list[str], check: bool = True, timeout: int = 180) -> subprocess.CompletedProcess:
+        proc = subprocess.run(args, cwd=APP, env=cli_env(), capture_output=True, text=True, timeout=timeout)
+        if check and proc.returncode != 0:
+>           raise AssertionError(
+                f"command failed ({proc.returncode}): {' '.join(args)}\nstdout: {proc.stdout[-800:]}\nstderr: {proc.stderr[-1200:]}"
+            )
+E           AssertionError: command failed (1): /usr/local/bin/python -m memberhub.ops.backfill
+E           stdout: {"report": "/app/data/backfill_report.json", "status": "mismatch", "tables": {"audit_events": {"count": 5000, "ok": false}, "counters": {"count": 5, "ok": true}, "invoices": {"count": 1000, "ok": true}, "leases": {"count": 1500, "ok": true}, "members": {"count": 2500, "ok": true}, "outbox_events": {"count": 5000, "ok": true}}}
+E           
+E           stderr:
+
+/tests/conftest.py:56: AssertionError
+__ ERROR at setup of test_dual_write_modes_keep_sqlite_and_postgres_identical __
+
+    @pytest.fixture(scope="session", autouse=True)
+    def prepared_environment():
+        """Run the same setup any solver would run: migrate, backfill, cut over."""
+        run_cli(["alembic", "-c", "alembic.ini", "upgrade", "head"])
+>       run_cli([sys.executable, "-m", "memberhub.ops.backfill"])
+
+/tests/conftest.py:97: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+args = ['/usr/local/bin/python', '-m', 'memberhub.ops.backfill'], check = True
+timeout = 180
+
+    def run_cli(args: list[str], check: bool = True, timeout: int = 180) -> subprocess.CompletedProcess:
+        proc = subprocess.run(args, cwd=APP, env=cli_env(), capture_output=True, text=True, timeout=timeout)
+        if check and proc.returncode != 0:
+>           raise AssertionError(
+                f"command failed ({proc.returncode}): {' '.join(args)}\nstdout: {proc.stdout[-800:]}\nstderr: {proc.stderr[-1200:]}"
+            )
+E           AssertionError: command failed (1): /usr/local/bin/python -m memberhub.ops.backfill
+E           stdout: {"report": "/app/data/backfill_report.json", "status": "mismatch", "tables": {"audit_events": {"count": 5000, "ok": false}, "counters": {"count": 5, "ok": true}, "invoices": {"count": 1000, "ok": true}, "leases": {"count": 1500, "ok": true}, "members": {"count": 2500, "ok": true}, "outbox_events": {"count": 5000, "ok": true}}}
+E           
+E           stderr:
+
+/tests/conftest.py:56: AssertionError
+__ ERROR at setup of test_rollback_to_sqlite_keeps_dual_written_rows_readable __
+
+    @pytest.fixture(scope="session", autouse=True)
+    def prepared_environment():
+        """Run the same setup any solver would run: migrate, backfill, cut over."""
+        run_cli(["alembic", "-c", "alembic.ini", "upgrade", "head"])
+>       run_cli([sys.executable, "-m", "memberhub.ops.backfill"])
+
+/tests/conftest.py:97: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+args = ['/usr/local/bin/python', '-m', 'memberhub.ops.backfill'], check = True
+timeout = 180
+
+    def run_cli(args: list[str], check: bool = True, timeout: int = 180) -> subprocess.CompletedProcess:
+        proc = subprocess.run(args, cwd=APP, env=cli_env(), capture_output=True, text=True, timeout=timeout)
+        if check and proc.returncode != 0:
+>           raise AssertionError(
+                f"command failed ({proc.returncode}): {' '.join(args)}\nstdout: {proc.stdout[-800:]}\nstderr: {proc.stderr[-1200:]}"
+            )
+E           AssertionError: command failed (1): /usr/local/bin/python -m memberhub.ops.backfill
+E           stdout: {"report": "/app/data/backfill_report.json", "status": "mismatch", "tables": {"audit_events": {"count": 5000, "ok": false}, "counters": {"count": 5, "ok": true}, "invoices": {"count": 1000, "ok": true}, "leases": {"count": 1500, "ok": true}, "members": {"count": 2500, "ok": true}, "outbox_events": {"count": 5000, "ok": true}}}
+E           
+E           stderr:
+
+/tests/conftest.py:56: AssertionError
+____ ERROR at setup of test_rest_contract_end_to_end_and_validation_parity _____
+
+    @pytest.fixture(scope="session", autouse=True)
+    def prepared_environment():
+        """Run the same setup any solver would run: migrate, backfill, cut over."""
+        run_cli(["alembic", "-c", "alembic.ini", "upgrade", "head"])
+>       run_cli([sys.executable, "-m", "memberhub.ops.backfill"])
+
+/tests/conftest.py:97: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+args = ['/usr/local/bin/python', '-m', 'memberhub.ops.backfill'], check = True
+timeout = 180
+
+    def run_cli(args: list[str], check: bool = True, timeout: int = 180) -> subprocess.CompletedProcess:
+        proc = subprocess.run(args, cwd=APP, env=cli_env(), capture_output=True, text=True, timeout=timeout)
+        if check and proc.returncode != 0:
+>           raise AssertionError(
+                f"command failed ({proc.returncode}): {' '.join(args)}\nstdout: {proc.stdout[-800:]}\nstderr: {proc.stderr[-1200:]}"
+            )
+E           AssertionError: command failed (1): /usr/local/bin/python -m memberhub.ops.backfill
+E           stdout: {"report": "/app/data/backfill_report.json", "status": "mismatch", "tables": {"audit_events": {"count": 5000, "ok": false}, "counters": {"count": 5, "ok": true}, "invoices": {"count": 1000, "ok": true}, "leases": {"count": 1500, "ok": true}, "members": {"count": 2500, "ok": true}, "outbox_events": {"count": 5000, "ok": true}}}
+E           
+E           stderr:
+
+/tests/conftest.py:56: AssertionError
+___ ERROR at setup of test_decimal_half_up_pricing_matches_on_both_backends ____
+
+    @pytest.fixture(scope="session", autouse=True)
+    def prepared_environment():
+        """Run the same setup any solver would run: migrate, backfill, cut over."""
+        run_cli(["alembic", "-c", "alembic.ini", "upgrade", "head"])
+>       run_cli([sys.executable, "-m", "memberhub.ops.backfill"])
+
+/tests/conftest.py:97: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+args = ['/usr/local/bin/python', '-m', 'memberhub.ops.backfill'], check = True
+timeout = 180
+
+    def run_cli(args: list[str], check: bool = True, timeout: int = 180) -> subprocess.CompletedProcess:
+        proc = subprocess.run(args, cwd=APP, env=cli_env(), capture_output=True, text=True, timeout=timeout)
+        if check and proc.returncode != 0:
+>           raise AssertionError(
+                f"command failed ({proc.returncode}): {' '.join(args)}\nstdout: {proc.stdout[-800:]}\nstderr: {proc.stderr[-1200:]}"
+            )
+E           AssertionError: command failed (1): /usr/local/bin/python -m memberhub.ops.backfill
+E           stdout: {"report": "/app/data/backfill_report.json", "status": "mismatch", "tables": {"audit_events": {"count": 5000, "ok": false}, "counters": {"count": 5, "ok": true}, "invoices": {"count": 1000, "ok": true}, "leases": {"count": 1500, "ok": true}, "members": {"count": 2500, "ok": true}, "outbox_events": {"count": 5000, "ok": true}}}
+E           
+E           stderr:
+
+/tests/conftest.py:56: AssertionError
+_______ ERROR at setup of test_concurrent_pay_is_idempotent_in_dual_mode _______
+
+    @pytest.fixture(scope="session", autouse=True)
+    def prepared_environment():
+        """Run the same setup any solver would run: migrate, backfill, cut over."""
+        run_cli(["alembic", "-c", "alembic.ini", "upgrade", "head"])
+>       run_cli([sys.executable, "-m", "memberhub.ops.backfill"])
+
+/tests/conftest.py:97: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+args = ['/usr/local/bin/python', '-m', 'memberhub.ops.backfill'], check = True
+timeout = 180
+
+    def run_cli(args: list[str], check: bool = True, timeout: int = 180) -> subprocess.CompletedProcess:
+        proc = subprocess.run(args, cwd=APP, env=cli_env(), capture_output=True, text=True, timeout=timeout)
+        if check and proc.returncode != 0:
+>           raise AssertionError(
+                f"command failed ({proc.returncode}): {' '.join(args)}\nstdout: {proc.stdout[-800:]}\nstderr: {proc.stderr[-1200:]}"
+            )
+E           AssertionError: command failed (1): /usr/local/bin/python -m memberhub.ops.backfill
+E           stdout: {"report": "/app/data/backfill_report.json", "status": "mismatch", "tables": {"audit_events": {"count": 5000, "ok": false}, "counters": {"count": 5, "ok": true}, "invoices": {"count": 1000, "ok": true}, "leases": {"count": 1500, "ok": true}, "members": {"count": 2500, "ok": true}, "outbox_events": {"count": 5000, "ok": true}}}
+E           
+E           stderr:
+
+/tests/conftest.py:56: AssertionError
+__ ERROR at setup of test_concurrent_invoice_issue_is_idempotent_in_dual_mode __
+
+    @pytest.fixture(scope="session", autouse=True)
+    def prepared_environment():
+        """Run the same setup any solver would run: migrate, backfill, cut over."""
+        run_cli(["alembic", "-c", "alembic.ini", "upgrade", "head"])
+>       run_cli([sys.executable, "-m", "memberhub.ops.backfill"])
+
+/tests/conftest.py:97: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+args = ['/usr/local/bin/python', '-m', 'memberhub.ops.backfill'], check = True
+timeout = 180
+
+    def run_cli(args: list[str], check: bool = True, timeout: int = 180) -> subprocess.CompletedProcess:
+        proc = subprocess.run(args, cwd=APP, env=cli_env(), capture_output=True, text=True, timeout=timeout)
+        if check and proc.returncode != 0:
+>           raise AssertionError(
+                f"command failed ({proc.returncode}): {' '.join(args)}\nstdout: {proc.stdout[-800:]}\nstderr: {proc.stderr[-1200:]}"
+            )
+E           AssertionError: command failed (1): /usr/local/bin/python -m memberhub.ops.backfill
+E           stdout: {"report": "/app/data/backfill_report.json", "status": "mismatch", "tables": {"audit_events": {"count": 5000, "ok": false}, "counters": {"count": 5, "ok": true}, "invoices": {"count": 1000, "ok": true}, "leases": {"count": 1500, "ok": true}, "members": {"count": 2500, "ok": true}, "outbox_events": {"count": 5000, "ok": true}}}
+E           
+E           stderr:
+
+/tests/conftest.py:56: AssertionError
+_ ERROR at setup of test_audit_outbox_and_counters_are_identical_after_dual_writes _
+
+    @pytest.fixture(scope="session", autouse=True)
+    def prepared_environment():
+        """Run the same setup any solver would run: migrate, backfill, cut over."""
+        run_cli(["alembic", "-c", "alembic.ini", "upgrade", "head"])
+>       run_cli([sys.executable, "-m", "memberhub.ops.backfill"])
+
+/tests/conftest.py:97: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+args = ['/usr/local/bin/python', '-m', 'memberhub.ops.backfill'], check = True
+timeout = 180
+
+    def run_cli(args: list[str], check: bool = True, timeout: int = 180) -> subprocess.CompletedProcess:
+        proc = subprocess.run(args, cwd=APP, env=cli_env(), capture_output=True, text=True, timeout=timeout)
+        if check and proc.returncode != 0:
+>           raise AssertionError(
+                f"command failed ({proc.returncode}): {' '.join(args)}\nstdout: {proc.stdout[-800:]}\nstderr: {proc.stderr[-1200:]}"
+            )
+E           AssertionError: command failed (1): /usr/local/bin/python -m memberhub.ops.backfill
+E           stdout: {"report": "/app/data/backfill_report.json", "status": "mismatch", "tables": {"audit_events": {"count": 5000, "ok": false}, "counters": {"count": 5, "ok": true}, "invoices": {"count": 1000, "ok": true}, "leases": {"count": 1500, "ok": true}, "members": {"count": 2500, "ok": true}, "outbox_events": {"count": 5000, "ok": true}}}
+E           
+E           stderr:
+
+/tests/conftest.py:56: AssertionError
+_ ERROR at setup of test_postgres_partial_unique_indexes_and_check_constraints _
+
+    @pytest.fixture(scope="session", autouse=True)
+    def prepared_environment():
+        """Run the same setup any solver would run: migrate, backfill, cut over."""
+        run_cli(["alembic", "-c", "alembic.ini", "upgrade", "head"])
+>       run_cli([sys.executable, "-m", "memberhub.ops.backfill"])
+
+/tests/conftest.py:97: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+args = ['/usr/local/bin/python', '-m', 'memberhub.ops.backfill'], check = True
+timeout = 180
+
+    def run_cli(args: list[str], check: bool = True, timeout: int = 180) -> subprocess.CompletedProcess:
+        proc = subprocess.run(args, cwd=APP, env=cli_env(), capture_output=True, text=True, timeout=timeout)
+        if check and proc.returncode != 0:
+>           raise AssertionError(
+                f"command failed ({proc.returncode}): {' '.join(args)}\nstdout: {proc.stdout[-800:]}\nstderr: {proc.stderr[-1200:]}"
+            )
+E           AssertionError: command failed (1): /usr/local/bin/python -m memberhub.ops.backfill
+E           stdout: {"report": "/app/data/backfill_report.json", "status": "mismatch", "tables": {"audit_events": {"count": 5000, "ok": false}, "counters": {"count": 5, "ok": true}, "invoices": {"count": 1000, "ok": true}, "leases": {"count": 1500, "ok": true}, "members": {"count": 2500, "ok": true}, "outbox_events": {"count": 5000, "ok": true}}}
+E           
+E           stderr:
+
+/tests/conftest.py:56: AssertionError
+_ ERROR at setup of test_full_cutover_reads_and_writes_postgres_only_with_pg_concurrency _
+
+    @pytest.fixture(scope="session", autouse=True)
+    def prepared_environment():
+        """Run the same setup any solver would run: migrate, backfill, cut over."""
+        run_cli(["alembic", "-c", "alembic.ini", "upgrade", "head"])
+>       run_cli([sys.executable, "-m", "memberhub.ops.backfill"])
+
+/tests/conftest.py:97: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+args = ['/usr/local/bin/python', '-m', 'memberhub.ops.backfill'], check = True
+timeout = 180
+
+    def run_cli(args: list[str], check: bool = True, timeout: int = 180) -> subprocess.CompletedProcess:
+        proc = subprocess.run(args, cwd=APP, env=cli_env(), capture_output=True, text=True, timeout=timeout)
+        if check and proc.returncode != 0:
+>           raise AssertionError(
+                f"command failed ({proc.returncode}): {' '.join(args)}\nstdout: {proc.stdout[-800:]}\nstderr: {proc.stderr[-1200:]}"
+            )
+E           AssertionError: command failed (1): /usr/local/bin/python -m memberhub.ops.backfill
+E           stdout: {"report": "/app/data/backfill_report.json", "status": "mismatch", "tables": {"audit_events": {"count": 5000, "ok": false}, "counters": {"count": 5, "ok": true}, "invoices": {"count": 1000, "ok": true}, "leases": {"count": 1500, "ok": true}, "members": {"count": 2500, "ok": true}, "outbox_events": {"count": 5000, "ok": true}}}
+E           
+E           stderr:
+
+/tests/conftest.py:56: AssertionError
+=========================== short test summary info ============================
+ERROR ../tests/test_01_healthz_and_routes.py::test_healthz_reports_v2_backends_and_twelve_routes
+ERROR ../tests/test_02_alembic_roundtrip.py::test_alembic_upgrade_idempotent_and_downgrade_roundtrip
+ERROR ../tests/test_03_backfill_report.py::test_backfill_is_idempotent_and_report_hashes_match
+ERROR ../tests/test_04_data_fidelity.py::test_postgres_types_and_row_level_fidelity
+ERROR ../tests/test_05_full_parity.py::test_every_row_in_six_tables_matches_between_sqlite_and_postgres
+ERROR ../tests/test_06_dual_write.py::test_dual_write_modes_keep_sqlite_and_postgres_identical
+ERROR ../tests/test_07_rollback.py::test_rollback_to_sqlite_keeps_dual_written_rows_readable
+ERROR ../tests/test_08_rest_contract.py::test_rest_contract_end_to_end_and_validation_parity
+ERROR ../tests/test_09_pricing_half_cent.py::test_decimal_half_up_pricing_matches_on_both_backends
+ERROR ../tests/test_10_concurrent_pay.py::test_concurrent_pay_is_idempotent_in_dual_mode
+ERROR ../tests/test_11_concurrent_issue.py::test_concurrent_invoice_issue_is_idempotent_in_dual_mode
+ERROR ../tests/test_12_audit_outbox_parity.py::test_audit_outbox_and_counters_are_identical_after_dual_writes
+ERROR ../tests/test_13_constraints.py::test_postgres_partial_unique_indexes_and_check_constraints
+ERROR ../tests/test_14_full_cutover.py::test_full_cutover_reads_and_writes_postgres_only_with_pg_concurrency
+14 errors in 47.74s

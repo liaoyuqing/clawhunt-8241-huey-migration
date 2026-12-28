@@ -1,0 +1,9 @@
+{
+  "name": "mut-m8_truncate_backfill",
+  "mode": "mutant",
+  "mutant": "m8_truncate_backfill",
+  "verifier_exit": 1,
+  "reward": "0",
+  "elapsed_sec": 107.0,
+  "app_dir": "E:\\AI\u63a5\u5355\\Clawhunt-6\\delivery\\work\\8241\\runs\\mut-m8_truncate_backfill\\app"
+}

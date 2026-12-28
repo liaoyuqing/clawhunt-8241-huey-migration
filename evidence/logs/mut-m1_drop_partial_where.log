@@ -1,0 +1,50 @@
+$ docker compose -f E:\AI接单\Clawhunt-6\delivery\work\8241\task\environment\docker-compose.yaml -p mh8241-mut-m1_drop_partial_where up -d --wait
+$ docker compose run --rm --no-deps -T -v <solution>:/solution:ro --entrypoint bash verifier /solution/solve.sh
+{"report": "/app/data/backfill_report.json", "status": "ok", "tables": {"audit_events": {"count": 5000, "ok": true}, "counters": {"count": 5, "ok": true}, "invoices": {"count": 1000, "ok": true}, "leases": {"count": 1500, "ok": true}, "members": {"count": 2500, "ok": true}, "outbox_events": {"count": 5000, "ok": true}}}
+{"state": {"read_backend": "postgres", "write_backend": "dual"}, "state_file": "/app/data/backends.json"}
+reference solution installed; state=postgres/dual
+ Container mh8241-mut-m1_drop_partial_where-verifier-run-9ec476bb14ac Creating 
+ Container mh8241-mut-m1_drop_partial_where-verifier-run-9ec476bb14ac Created 
+$ docker compose restart app (reload the new code)
+$ apply mutant m1_drop_partial_where
+{"mutant": "m1_drop_partial_where", "file": "migrations/versions/0001_v2_schema.py", "description": "Drop WHERE deleted_at IS NULL from the live-period unique index (soft-deleted duplicates become impossible / index no longer partial)"}
+$ docker compose run --rm --no-deps -T verifier
+............F.                                                           [100%]
+=================================== FAILURES ===================================
+__________ test_postgres_partial_unique_indexes_and_check_constraints __________
+
+    def test_postgres_partial_unique_indexes_and_check_constraints():
+        try:
+            set_state("postgres", "postgres")
+            indexdef = pg_scalar(
+                "SELECT indexdef FROM pg_indexes WHERE schemaname='public' AND indexname='uq_invoices_live_period'"
+            )
+>           assert "UNIQUE" in indexdef and "deleted_at IS NULL" in indexdef, indexdef
+E           AssertionError: CREATE UNIQUE INDEX uq_invoices_live_period ON public.invoices USING btree (lease_id, period_start, period_end)
+E           assert ('UNIQUE' in 'CREATE UNIQUE INDEX uq_invoices_live_period ON public.invoices USING btree (lease_id, period_start, period_end)' and 'deleted_at IS NULL' in 'CREATE UNIQUE INDEX uq_invoices_live_period ON public.invoices USING btree (lease_id, period_start, period_end)')
+
+/tests/test_13_constraints.py:51: AssertionError
+==================================== PASSES ====================================
+=========================== short test summary info ============================
+PASSED ../tests/test_01_healthz_and_routes.py::test_healthz_reports_v2_backends_and_twelve_routes
+PASSED ../tests/test_02_alembic_roundtrip.py::test_alembic_upgrade_idempotent_and_downgrade_roundtrip
+PASSED ../tests/test_03_backfill_report.py::test_backfill_is_idempotent_and_report_hashes_match
+PASSED ../tests/test_04_data_fidelity.py::test_postgres_types_and_row_level_fidelity
+PASSED ../tests/test_05_full_parity.py::test_every_row_in_six_tables_matches_between_sqlite_and_postgres
+PASSED ../tests/test_06_dual_write.py::test_dual_write_modes_keep_sqlite_and_postgres_identical
+PASSED ../tests/test_07_rollback.py::test_rollback_to_sqlite_keeps_dual_written_rows_readable
+PASSED ../tests/test_08_rest_contract.py::test_rest_contract_end_to_end_and_validation_parity
+PASSED ../tests/test_09_pricing_half_cent.py::test_decimal_half_up_pricing_matches_on_both_backends
+PASSED ../tests/test_10_concurrent_pay.py::test_concurrent_pay_is_idempotent_in_dual_mode
+PASSED ../tests/test_11_concurrent_issue.py::test_concurrent_invoice_issue_is_idempotent_in_dual_mode
+PASSED ../tests/test_12_audit_outbox_parity.py::test_audit_outbox_and_counters_are_identical_after_dual_writes
+PASSED ../tests/test_14_full_cutover.py::test_full_cutover_reads_and_writes_postgres_only_with_pg_concurrency
+FAILED ../tests/test_13_constraints.py::test_postgres_partial_unique_indexes_and_check_constraints
+1 failed, 13 passed in 104.96s (0:01:44)
+REWARD=0
+ Container mh8241-mut-m1_drop_partial_where-verifier-run-e348782d1e33 Creating 
+ Container mh8241-mut-m1_drop_partial_where-verifier-run-e348782d1e33 Created 
+verifier_exit=1 reward=0
+1 failed, 13 passed in 104.96s (0:01:44)
+REWARD=0
+{"name": "mut-m1_drop_partial_where", "mode": "mutant", "mutant": "m1_drop_partial_where", "verifier_exit": 1, "reward": "0", "elapsed_sec": 129.6, "app_dir": "E:\\AI\u63a5\u5355\\Clawhunt-6\\delivery\\work\\8241\\runs\\mut-m1_drop_partial_where\\app"}

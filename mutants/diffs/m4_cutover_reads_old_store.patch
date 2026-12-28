@@ -1,0 +1,11 @@
+--- a/memberhub/stores.py
++++ b/memberhub/stores.py
+@@ -122,7 +122,7 @@
+     def resolve(self):
+         state = load_state()
+         read, write = state["read_backend"], state["write_backend"]
+-        read_store = self.sqlite if read == "sqlite" else self.pg()
++        read_store = self.sqlite  # mutant: read switch always keeps the old store
+         if write == "sqlite":
+             write_store = self.sqlite
+         elif write == "postgres":

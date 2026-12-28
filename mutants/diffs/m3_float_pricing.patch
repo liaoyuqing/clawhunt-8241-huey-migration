@@ -1,0 +1,13 @@
+--- a/memberhub/pricing.py
++++ b/memberhub/pricing.py
+@@ -48,9 +48,7 @@
+ 
+ def amount_breakdown(rate_cents: int, unit_count: int, days: int, tier: str) -> dict:
+     subtotal = Decimal(rate_cents) * Decimal(unit_count) * Decimal(days)
+-    discount = (subtotal * TIER_DISCOUNTS[tier]).quantize(
+-        Decimal("1"), rounding=ROUND_HALF_UP
+-    )
++    discount = Decimal(int(round(float(subtotal) * float(TIER_DISCOUNTS[tier]))))  # mutant: float rounding
+     amount = subtotal - discount
+     return {
+         "days": days,

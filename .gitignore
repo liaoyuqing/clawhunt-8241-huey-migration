@@ -1,0 +1,21 @@
+# scratch/runtime
+runs/
+tools_tmp/
+__pycache__/
+*.pyc
+*.pyo
+.pytest_cache/
+
+# trial scratch copies (the graded submission code and diff are kept)
+trial/workspace/
+trial/submission/app/data/
+trial/submission/app/scratch/
+trial/submission/app/**/__pycache__/
+
+# cockpit hand-off files kept local, not part of the public task repo
+REQUIREMENT.md
+session-id.txt
+REVIEW.md
+HANDOFF.md
+assets.json
+BLOCKER.md

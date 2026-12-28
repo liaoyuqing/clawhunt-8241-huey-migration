@@ -1,0 +1,28 @@
+schema_version = "1.0"
+
+[task]
+name = "memberhub-v1-to-v2-migration"
+description = "Upgrade a FastAPI/SQLAlchemy membership back office from SQLite to PostgreSQL 16 with typed Alembic migrations, idempotent verified backfill, dual-write cutover, rollback and concurrency-safe idempotency."
+keywords = ["postgresql", "alembic", "database-migration", "dual-write", "fastapi", "sqlalchemy", "concurrency"]
+authors = ["Northwind"]
+
+[metadata]
+author_name = "Northwind"
+category = "backend"
+difficulty = "expert"
+tags = ["backend", "database-migration", "postgresql", "fastapi", "sqlalchemy", "alembic", "dual-write", "rollback", "concurrency"]
+expert_time_estimate_min = 420
+junior_time_estimate_min = 1440
+
+[verifier]
+timeout_sec = 1200
+
+[agent]
+timeout_sec = 14400
+
+[environment]
+build_timeout_sec = 1800
+cpus = 2
+memory_mb = 4096
+storage_mb = 10240
+allow_internet = false

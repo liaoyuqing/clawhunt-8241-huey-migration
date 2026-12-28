@@ -1,0 +1,63 @@
+name: memberhub-8241
+services:
+  db:
+    image: postgres:16@sha256:8c56a5f8982cf54400049fdfa1887ac6c3894f9a3c2e1c96646a69a7b9751084
+    environment:
+      POSTGRES_USER: memberhub
+      POSTGRES_DB: memberhub
+      POSTGRES_HOST_AUTH_METHOD: trust
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U memberhub -d memberhub"]
+      interval: 1s
+      timeout: 3s
+      retries: 60
+    networks: [data]
+  app:
+    image: memberhub-8241:local
+    build:
+      context: .
+      dockerfile: Dockerfile
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      MEMBERHUB_INTERNAL_PG: "0"
+      MEMBERHUB_DB_URL: "sqlite:////app/data/memberhub.db"
+      MEMBERHUB_PG_URL: "postgresql+psycopg://memberhub@db:5432/memberhub"
+      MEMBERHUB_STATE_FILE: "/app/data/backends.json"
+      MEMBERHUB_NOW: "${MEMBERHUB_NOW:-2026-12-28T09:00:00Z}"
+      PYTHONPATH: "/app"
+    volumes:
+      - ${MEMBERHUB_APP_DIR:-./app}:/app
+    command: ["bash", "/app/start.sh"]
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://localhost:8000/healthz || exit 1"]
+      interval: 2s
+      timeout: 3s
+      retries: 60
+      start_period: 2s
+    networks: [data]
+  verifier:
+    image: memberhub-8241:local
+    profiles: ["verifier"]
+    depends_on:
+      db:
+        condition: service_healthy
+      app:
+        condition: service_healthy
+    environment:
+      APP_URL: "http://app:8000"
+      MEMBERHUB_DB_URL: "sqlite:////app/data/memberhub.db"
+      MEMBERHUB_PG_URL: "postgresql+psycopg://memberhub@db:5432/memberhub"
+      MEMBERHUB_STATE_FILE: "/app/data/backends.json"
+      MEMBERHUB_NOW: "${MEMBERHUB_NOW:-2026-12-28T09:00:00Z}"
+      PYTHONPATH: "/app"
+      PYTHONDONTWRITEBYTECODE: "1"
+    volumes:
+      - ${MEMBERHUB_APP_DIR:-./app}:/app
+      - ../tests:/tests:ro
+      - ../../evidence/verifier-logs/${MEMBERHUB_RUN_ID:-scratch}:/logs/verifier
+    entrypoint: ["bash", "/tests/test.sh"]
+    networks: [data]
+networks:
+  data: {}

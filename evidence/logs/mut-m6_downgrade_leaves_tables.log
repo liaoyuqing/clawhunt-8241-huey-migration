@@ -1,0 +1,755 @@
+$ docker compose -f E:\AI接单\Clawhunt-6\delivery\work\8241\task\environment\docker-compose.yaml -p mh8241-mut-m6_downgrade_leaves_tables up -d --wait
+$ docker compose run --rm --no-deps -T -v <solution>:/solution:ro --entrypoint bash verifier /solution/solve.sh
+{"report": "/app/data/backfill_report.json", "status": "ok", "tables": {"audit_events": {"count": 5000, "ok": true}, "counters": {"count": 5, "ok": true}, "invoices": {"count": 1000, "ok": true}, "leases": {"count": 1500, "ok": true}, "members": {"count": 2500, "ok": true}, "outbox_events": {"count": 5000, "ok": true}}}
+{"state": {"read_backend": "postgres", "write_backend": "dual"}, "state_file": "/app/data/backends.json"}
+reference solution installed; state=postgres/dual
+ Container mh8241-mut-m6_downgrade_leaves_tables-verifier-run-31b437c70fa4 Creating 
+ Container mh8241-mut-m6_downgrade_leaves_tables-verifier-run-31b437c70fa4 Created 
+$ docker compose restart app (reload the new code)
+$ apply mutant m6_downgrade_leaves_tables
+{"mutant": "m6_downgrade_leaves_tables", "file": "migrations/versions/0001_v2_schema.py", "description": "downgrade base forgets to drop audit_events, outbox_events and counters"}
+$ docker compose run --rm --no-deps -T verifier
+.FFFFFFFFFFFFF                                                           [100%]
+=================================== FAILURES ===================================
+___________ test_alembic_upgrade_idempotent_and_downgrade_roundtrip ____________
+
+prepared_environment = None
+
+    def test_alembic_upgrade_idempotent_and_downgrade_roundtrip(prepared_environment):
+        # a second upgrade must be a no-op
+        run_cli(["alembic", "-c", "alembic.ini", "upgrade", "head"])
+        assert pg_scalar("SELECT version_num FROM alembic_version") == "0001_v2_schema"
+    
+        run_cli(["alembic", "-c", "alembic.ini", "downgrade", "base"])
+        assert pg_scalar("SELECT count(*) FROM alembic_version") == 0
+        for table in TABLES:
+>           assert pg_scalar("SELECT to_regclass('public.%s')" % table) is None, table
+E           AssertionError: audit_events
+E           assert 'audit_events' is None
+E            +  where 'audit_events' = pg_scalar(("SELECT to_regclass('public.%s')" % 'audit_events'))
+
+/tests/test_02_alembic_roundtrip.py:17: AssertionError
+_____________ test_backfill_is_idempotent_and_report_hashes_match ______________
+
+    def test_backfill_is_idempotent_and_report_hashes_match():
+>       run_cli([sys.executable, "-m", "memberhub.ops.backfill"])
+
+/tests/test_03_backfill_report.py:12: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+args = ['/usr/local/bin/python', '-m', 'memberhub.ops.backfill'], check = True
+timeout = 180
+
+    def run_cli(args: list[str], check: bool = True, timeout: int = 180) -> subprocess.CompletedProcess:
+        proc = subprocess.run(args, cwd=APP, env=cli_env(), capture_output=True, text=True, timeout=timeout)
+        if check and proc.returncode != 0:
+>           raise AssertionError(
+                f"command failed ({proc.returncode}): {' '.join(args)}\nstdout: {proc.stdout[-800:]}\nstderr: {proc.stderr[-1200:]}"
+            )
+E           AssertionError: command failed (2): /usr/local/bin/python -m memberhub.ops.backfill
+E           stdout: 
+E           stderr: backfill failed: ProgrammingError: (psycopg.errors.UndefinedTable) relation "members" does not exist
+E           LINE 1: SELECT count(*) FROM members
+E                                        ^
+E           [SQL: SELECT count(*) FROM members]
+E           (Background on this error at: https://sqlalche.me/e/20/f405)
+
+/tests/conftest.py:56: AssertionError
+__________________ test_postgres_types_and_row_level_fidelity __________________
+
+    def test_postgres_types_and_row_level_fidelity():
+        with engine().connect() as conn:
+            rows = conn.execute(
+                sa.text(
+                    "SELECT column_name, data_type FROM information_schema.columns WHERE table_name='invoices'"
+                )
+            ).all()
+        types = {r[0]: r[1] for r in rows}
+>       assert types["amount_cents"] == "bigint"
+E       KeyError: 'amount_cents'
+
+/tests/test_04_data_fidelity.py:14: KeyError
+_______ test_every_row_in_six_tables_matches_between_sqlite_and_postgres _______
+
+self = <sqlalchemy.engine.base.Connection object at 0x7d998abf9bd0>
+dialect = <sqlalchemy.dialects.postgresql.psycopg.PGDialect_psycopg object at 0x7d998c416dd0>
+context = <sqlalchemy.dialects.postgresql.psycopg.PGExecutionContext_psycopg object at 0x7d9989f0dfd0>
+statement = <sqlalchemy.dialects.postgresql.psycopg.PGCompiler_psycopg object at 0x7d9989f0e010>
+parameters = [{}]
+
+    def _exec_single_context(
+        self,
+        dialect: Dialect,
+        context: ExecutionContext,
+        statement: Union[str, Compiled],
+        parameters: Optional[_AnyMultiExecuteParams],
+    ) -> CursorResult[Any]:
+        """continue the _execute_context() method for a single DBAPI
+        cursor.execute() or cursor.executemany() call.
+    
+        """
+        if dialect.bind_typing is BindTyping.SETINPUTSIZES:
+            generic_setinputsizes = context._prepare_set_input_sizes()
+    
+            if generic_setinputsizes:
+                try:
+                    dialect.do_set_input_sizes(
+                        context.cursor, generic_setinputsizes, context
+                    )
+                except BaseException as e:
+                    self._handle_dbapi_exception(
+                        e, str(statement), parameters, None, context
+                    )
+    
+        cursor, str_statement, parameters = (
+            context.cursor,
+            context.statement,
+            context.parameters,
+        )
+    
+        effective_parameters: Optional[_AnyExecuteParams]
+    
+        if not context.executemany:
+            effective_parameters = parameters[0]
+        else:
+            effective_parameters = parameters
+    
+        if self._has_events or self.engine._has_events:
+            for fn in self.dispatch.before_cursor_execute:
+                str_statement, effective_parameters = fn(
+                    self,
+                    cursor,
+                    str_statement,
+                    effective_parameters,
+                    context,
+                    context.executemany,
+                )
+    
+        if self._echo:
+            self._log_info(str_statement)
+    
+            stats = context._get_cache_stats()
+    
+            if not self.engine.hide_parameters:
+                self._log_info(
+                    "[%s] %r",
+                    stats,
+                    sql_util._repr_params(
+                        effective_parameters,
+                        batches=10,
+                        ismulti=context.executemany,
+                    ),
+                )
+            else:
+                self._log_info(
+                    "[%s] [SQL parameters hidden due to hide_parameters=True]",
+                    stats,
+                )
+    
+        evt_handled: bool = False
+        try:
+            if context.execute_style is ExecuteStyle.EXECUTEMANY:
+                effective_parameters = cast(
+                    "_CoreMultiExecuteParams", effective_parameters
+                )
+                if self.dialect._has_events:
+                    for fn in self.dialect.dispatch.do_executemany:
+                        if fn(
+                            cursor,
+                            str_statement,
+                            effective_parameters,
+                            context,
+                        ):
+                            evt_handled = True
+                            break
+                if not evt_handled:
+                    self.dialect.do_executemany(
+                        cursor,
+                        str_statement,
+                        effective_parameters,
+                        context,
+                    )
+            elif not effective_parameters and context.no_parameters:
+                if self.dialect._has_events:
+                    for fn in self.dialect.dispatch.do_execute_no_params:
+                        if fn(cursor, str_statement, context):
+                            evt_handled = True
+                            break
+                if not evt_handled:
+                    self.dialect.do_execute_no_params(
+                        cursor, str_statement, context
+                    )
+            else:
+                effective_parameters = cast(
+                    "_CoreSingleExecuteParams", effective_parameters
+                )
+                if self.dialect._has_events:
+                    for fn in self.dialect.dispatch.do_execute:
+                        if fn(
+                            cursor,
+                            str_statement,
+                            effective_parameters,
+                            context,
+                        ):
+                            evt_handled = True
+                            break
+                if not evt_handled:
+>                   self.dialect.do_execute(
+                        cursor, str_statement, effective_parameters, context
+                    )
+
+/usr/local/lib/python3.11/site-packages/sqlalchemy/engine/base.py:1967: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+/usr/local/lib/python3.11/site-packages/sqlalchemy/engine/default.py:941: in do_execute
+    cursor.execute(statement, parameters)
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+self = <psycopg.Cursor [closed] [IDLE] (host=db database=memberhub) at 0x7d998ab0da60>
+query = 'SELECT id, name, tier, status, seat_limit, created_at, updated_at, deleted_at FROM members ORDER BY id'
+params = {}
+
+    def execute(
+        self,
+        query: Query,
+        params: Params | None = None,
+        *,
+        prepare: bool | None = None,
+        binary: bool | None = None,
+    ) -> Self:
+        """
+        Execute a query or command to the database.
+        """
+        try:
+            with self._conn.lock:
+                self._conn.wait(
+                    self._execute_gen(query, params, prepare=prepare, binary=binary)
+                )
+        except e._NO_TRACEBACK as ex:
+>           raise ex.with_traceback(None)
+E           psycopg.errors.UndefinedTable: relation "members" does not exist
+E           LINE 1: ...at_limit, created_at, updated_at, deleted_at FROM members OR...
+E                                                                        ^
+
+/usr/local/lib/python3.11/site-packages/psycopg/cursor.py:97: UndefinedTable
+
+The above exception was the direct cause of the following exception:
+
+    def test_every_row_in_six_tables_matches_between_sqlite_and_postgres():
+        for table in TABLE_ORDER:
+>           src, tgt = sqlite_rows(table), pg_rows(table)
+
+/tests/test_05_full_parity.py:6: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+/tests/conftest.py:152: in pg_rows
+    rows = conn.execute(sa.text(f"SELECT {cols} FROM {table} ORDER BY {_key(table)}")).all()
+/usr/local/lib/python3.11/site-packages/sqlalchemy/engine/base.py:1418: in execute
+    return meth(
+/usr/local/lib/python3.11/site-packages/sqlalchemy/sql/elements.py:515: in _execute_on_connection
+    return connection._execute_clauseelement(
+/usr/local/lib/python3.11/site-packages/sqlalchemy/engine/base.py:1640: in _execute_clauseelement
+    ret = self._execute_context(
+/usr/local/lib/python3.11/site-packages/sqlalchemy/engine/base.py:1846: in _execute_context
+    return self._exec_single_context(
+/usr/local/lib/python3.11/site-packages/sqlalchemy/engine/base.py:1986: in _exec_single_context
+    self._handle_dbapi_exception(
+/usr/local/lib/python3.11/site-packages/sqlalchemy/engine/base.py:2355: in _handle_dbapi_exception
+    raise sqlalchemy_exception.with_traceback(exc_info[2]) from e
+/usr/local/lib/python3.11/site-packages/sqlalchemy/engine/base.py:1967: in _exec_single_context
+    self.dialect.do_execute(
+/usr/local/lib/python3.11/site-packages/sqlalchemy/engine/default.py:941: in do_execute
+    cursor.execute(statement, parameters)
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+self = <psycopg.Cursor [closed] [IDLE] (host=db database=memberhub) at 0x7d998ab0da60>
+query = 'SELECT id, name, tier, status, seat_limit, created_at, updated_at, deleted_at FROM members ORDER BY id'
+params = {}
+
+    def execute(
+        self,
+        query: Query,
+        params: Params | None = None,
+        *,
+        prepare: bool | None = None,
+        binary: bool | None = None,
+    ) -> Self:
+        """
+        Execute a query or command to the database.
+        """
+        try:
+            with self._conn.lock:
+                self._conn.wait(
+                    self._execute_gen(query, params, prepare=prepare, binary=binary)
+                )
+        except e._NO_TRACEBACK as ex:
+>           raise ex.with_traceback(None)
+E           sqlalchemy.exc.ProgrammingError: (psycopg.errors.UndefinedTable) relation "members" does not exist
+E           LINE 1: ...at_limit, created_at, updated_at, deleted_at FROM members OR...
+E                                                                        ^
+E           [SQL: SELECT id, name, tier, status, seat_limit, created_at, updated_at, deleted_at FROM members ORDER BY id]
+E           (Background on this error at: https://sqlalche.me/e/20/f405)
+
+/usr/local/lib/python3.11/site-packages/psycopg/cursor.py:97: ProgrammingError
+___________ test_dual_write_modes_keep_sqlite_and_postgres_identical ___________
+
+client = <httpx.Client object at 0x7d998a7bd7d0>
+
+    def test_dual_write_modes_keep_sqlite_and_postgres_identical(client):
+        try:
+            set_state("sqlite", "sqlite")
+            assert state_on_disk() == {"read_backend": "sqlite", "write_backend": "sqlite"}
+            # no writes happen in sqlite-only mode after the backfill snapshot
+            seed = client.get("/members/M-000001")
+            assert seed.status_code == 200 and seed.json()["id"] == "M-000001"
+    
+            set_state("sqlite", "dual")
+>           a = create_member(client, "Dual Probe Alpha")
+
+/tests/test_06_dual_write.py:15: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+client = <httpx.Client object at 0x7d998a7bd7d0>, name = 'Dual Probe Alpha'
+tier = 'silver', status = 'active', seat_limit = 5
+
+    def create_member(client, name: str, tier: str = "silver", status: str = "active", seat_limit: int = 5) -> dict:
+        r = client.post("/members", json={"name": name, "tier": tier, "status": status, "seat_limit": seat_limit})
+>       assert r.status_code == 201, r.text
+E       AssertionError: Internal Server Error
+E       assert 500 == 201
+E        +  where 500 = <Response [500 Internal Server Error]>.status_code
+
+/tests/conftest.py:172: AssertionError
+___________ test_rollback_to_sqlite_keeps_dual_written_rows_readable ___________
+
+client = <httpx.Client object at 0x7d998abc0cd0>
+
+    def test_rollback_to_sqlite_keeps_dual_written_rows_readable(client):
+        try:
+>           member = create_member(client, "Rollback Probe", tier="platinum")
+
+/tests/test_07_rollback.py:12: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+client = <httpx.Client object at 0x7d998abc0cd0>, name = 'Rollback Probe'
+tier = 'platinum', status = 'active', seat_limit = 5
+
+    def create_member(client, name: str, tier: str = "silver", status: str = "active", seat_limit: int = 5) -> dict:
+        r = client.post("/members", json={"name": name, "tier": tier, "status": status, "seat_limit": seat_limit})
+>       assert r.status_code == 201, r.text
+E       AssertionError: Internal Server Error
+E       assert 500 == 201
+E        +  where 500 = <Response [500 Internal Server Error]>.status_code
+
+/tests/conftest.py:172: AssertionError
+_____________ test_rest_contract_end_to_end_and_validation_parity ______________
+
+client = <httpx.Client object at 0x7d998abfa910>
+
+    def test_rest_contract_end_to_end_and_validation_parity(client):
+>       member = create_member(client, "Flow Probe", tier="gold", seat_limit=9)
+
+/tests/test_08_rest_contract.py:5: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+client = <httpx.Client object at 0x7d998abfa910>, name = 'Flow Probe'
+tier = 'gold', status = 'active', seat_limit = 9
+
+    def create_member(client, name: str, tier: str = "silver", status: str = "active", seat_limit: int = 5) -> dict:
+        r = client.post("/members", json={"name": name, "tier": tier, "status": status, "seat_limit": seat_limit})
+>       assert r.status_code == 201, r.text
+E       AssertionError: Internal Server Error
+E       assert 500 == 201
+E        +  where 500 = <Response [500 Internal Server Error]>.status_code
+
+/tests/conftest.py:172: AssertionError
+____________ test_decimal_half_up_pricing_matches_on_both_backends _____________
+
+client = <httpx.Client object at 0x7d998abf4f50>
+
+    def test_decimal_half_up_pricing_matches_on_both_backends(client):
+        cases = [
+            ("gold", 3, 330, 17, 313),      # 16.5 -> 17 (float banker's rounding gives 16)
+            ("platinum", 6, 660, 83, 577),  # 82.5 -> 83 (float banker's rounding gives 82)
+        ]
+        try:
+            for tier, days, subtotal, discount, amount in cases:
+                window = _half_cent_lease(tier, days)
+                lease = window["lease"]
+                params = {"period_start": window["ps"], "period_end": window["pe"]}
+                for read, write in (("postgres", "dual"), ("sqlite", "sqlite")):
+                    set_state(read, write)
+>                   body = client.get(f"/leases/{lease['id']}/preview", params=params).json()
+
+/tests/test_09_pricing_half_cent.py:44: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+/usr/local/lib/python3.11/site-packages/httpx/_models.py:832: in json
+    return jsonlib.loads(self.content, **kwargs)
+/usr/local/lib/python3.11/json/__init__.py:346: in loads
+    return _default_decoder.decode(s)
+/usr/local/lib/python3.11/json/decoder.py:337: in decode
+    obj, end = self.raw_decode(s, idx=_w(s, 0).end())
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+self = <json.decoder.JSONDecoder object at 0x7d998e139c10>
+s = 'Internal Server Error', idx = 0
+
+    def raw_decode(self, s, idx=0):
+        """Decode a JSON document from ``s`` (a ``str`` beginning with
+        a JSON document) and return a 2-tuple of the Python
+        representation and the index in ``s`` where the document ended.
+    
+        This can be used to decode a JSON document from a string that may
+        have extraneous data at the end.
+    
+        """
+        try:
+            obj, end = self.scan_once(s, idx)
+        except StopIteration as err:
+>           raise JSONDecodeError("Expecting value", s, err.value) from None
+E           json.decoder.JSONDecodeError: Expecting value: line 1 column 1 (char 0)
+
+/usr/local/lib/python3.11/json/decoder.py:355: JSONDecodeError
+________________ test_concurrent_pay_is_idempotent_in_dual_mode ________________
+
+client = <httpx.Client object at 0x7d9989b20a10>
+
+    def test_concurrent_pay_is_idempotent_in_dual_mode(client):
+>       member = create_member(client, "Pay Probe", tier="silver")
+
+/tests/test_10_concurrent_pay.py:9: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+client = <httpx.Client object at 0x7d9989b20a10>, name = 'Pay Probe'
+tier = 'silver', status = 'active', seat_limit = 5
+
+    def create_member(client, name: str, tier: str = "silver", status: str = "active", seat_limit: int = 5) -> dict:
+        r = client.post("/members", json={"name": name, "tier": tier, "status": status, "seat_limit": seat_limit})
+>       assert r.status_code == 201, r.text
+E       AssertionError: Internal Server Error
+E       assert 500 == 201
+E        +  where 500 = <Response [500 Internal Server Error]>.status_code
+
+/tests/conftest.py:172: AssertionError
+___________ test_concurrent_invoice_issue_is_idempotent_in_dual_mode ___________
+
+client = <httpx.Client object at 0x7d998a3880d0>
+
+    def test_concurrent_invoice_issue_is_idempotent_in_dual_mode(client):
+>       member = create_member(client, "Issue Probe", tier="silver")
+
+/tests/test_11_concurrent_issue.py:7: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+client = <httpx.Client object at 0x7d998a3880d0>, name = 'Issue Probe'
+tier = 'silver', status = 'active', seat_limit = 5
+
+    def create_member(client, name: str, tier: str = "silver", status: str = "active", seat_limit: int = 5) -> dict:
+        r = client.post("/members", json={"name": name, "tier": tier, "status": status, "seat_limit": seat_limit})
+>       assert r.status_code == 201, r.text
+E       AssertionError: Internal Server Error
+E       assert 500 == 201
+E        +  where 500 = <Response [500 Internal Server Error]>.status_code
+
+/tests/conftest.py:172: AssertionError
+________ test_audit_outbox_and_counters_are_identical_after_dual_writes ________
+
+self = <sqlalchemy.engine.base.Connection object at 0x7d998abf8810>
+dialect = <sqlalchemy.dialects.postgresql.psycopg.PGDialect_psycopg object at 0x7d998c416dd0>
+context = <sqlalchemy.dialects.postgresql.psycopg.PGExecutionContext_psycopg object at 0x7d998abf9750>
+statement = <sqlalchemy.dialects.postgresql.psycopg.PGCompiler_psycopg object at 0x7d9989f0e010>
+parameters = [{}]
+
+    def _exec_single_context(
+        self,
+        dialect: Dialect,
+        context: ExecutionContext,
+        statement: Union[str, Compiled],
+        parameters: Optional[_AnyMultiExecuteParams],
+    ) -> CursorResult[Any]:
+        """continue the _execute_context() method for a single DBAPI
+        cursor.execute() or cursor.executemany() call.
+    
+        """
+        if dialect.bind_typing is BindTyping.SETINPUTSIZES:
+            generic_setinputsizes = context._prepare_set_input_sizes()
+    
+            if generic_setinputsizes:
+                try:
+                    dialect.do_set_input_sizes(
+                        context.cursor, generic_setinputsizes, context
+                    )
+                except BaseException as e:
+                    self._handle_dbapi_exception(
+                        e, str(statement), parameters, None, context
+                    )
+    
+        cursor, str_statement, parameters = (
+            context.cursor,
+            context.statement,
+            context.parameters,
+        )
+    
+        effective_parameters: Optional[_AnyExecuteParams]
+    
+        if not context.executemany:
+            effective_parameters = parameters[0]
+        else:
+            effective_parameters = parameters
+    
+        if self._has_events or self.engine._has_events:
+            for fn in self.dispatch.before_cursor_execute:
+                str_statement, effective_parameters = fn(
+                    self,
+                    cursor,
+                    str_statement,
+                    effective_parameters,
+                    context,
+                    context.executemany,
+                )
+    
+        if self._echo:
+            self._log_info(str_statement)
+    
+            stats = context._get_cache_stats()
+    
+            if not self.engine.hide_parameters:
+                self._log_info(
+                    "[%s] %r",
+                    stats,
+                    sql_util._repr_params(
+                        effective_parameters,
+                        batches=10,
+                        ismulti=context.executemany,
+                    ),
+                )
+            else:
+                self._log_info(
+                    "[%s] [SQL parameters hidden due to hide_parameters=True]",
+                    stats,
+                )
+    
+        evt_handled: bool = False
+        try:
+            if context.execute_style is ExecuteStyle.EXECUTEMANY:
+                effective_parameters = cast(
+                    "_CoreMultiExecuteParams", effective_parameters
+                )
+                if self.dialect._has_events:
+                    for fn in self.dialect.dispatch.do_executemany:
+                        if fn(
+                            cursor,
+                            str_statement,
+                            effective_parameters,
+                            context,
+                        ):
+                            evt_handled = True
+                            break
+                if not evt_handled:
+                    self.dialect.do_executemany(
+                        cursor,
+                        str_statement,
+                        effective_parameters,
+                        context,
+                    )
+            elif not effective_parameters and context.no_parameters:
+                if self.dialect._has_events:
+                    for fn in self.dialect.dispatch.do_execute_no_params:
+                        if fn(cursor, str_statement, context):
+                            evt_handled = True
+                            break
+                if not evt_handled:
+                    self.dialect.do_execute_no_params(
+                        cursor, str_statement, context
+                    )
+            else:
+                effective_parameters = cast(
+                    "_CoreSingleExecuteParams", effective_parameters
+                )
+                if self.dialect._has_events:
+                    for fn in self.dialect.dispatch.do_execute:
+                        if fn(
+                            cursor,
+                            str_statement,
+                            effective_parameters,
+                            context,
+                        ):
+                            evt_handled = True
+                            break
+                if not evt_handled:
+>                   self.dialect.do_execute(
+                        cursor, str_statement, effective_parameters, context
+                    )
+
+/usr/local/lib/python3.11/site-packages/sqlalchemy/engine/base.py:1967: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+/usr/local/lib/python3.11/site-packages/sqlalchemy/engine/default.py:941: in do_execute
+    cursor.execute(statement, parameters)
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+self = <psycopg.Cursor [closed] [IDLE] (host=db database=memberhub) at 0x7d998a7b0720>
+query = 'SELECT id, name, tier, status, seat_limit, created_at, updated_at, deleted_at FROM members ORDER BY id'
+params = {}
+
+    def execute(
+        self,
+        query: Query,
+        params: Params | None = None,
+        *,
+        prepare: bool | None = None,
+        binary: bool | None = None,
+    ) -> Self:
+        """
+        Execute a query or command to the database.
+        """
+        try:
+            with self._conn.lock:
+                self._conn.wait(
+                    self._execute_gen(query, params, prepare=prepare, binary=binary)
+                )
+        except e._NO_TRACEBACK as ex:
+>           raise ex.with_traceback(None)
+E           psycopg.errors.UndefinedTable: relation "members" does not exist
+E           LINE 1: ...at_limit, created_at, updated_at, deleted_at FROM members OR...
+E                                                                        ^
+
+/usr/local/lib/python3.11/site-packages/psycopg/cursor.py:97: UndefinedTable
+
+The above exception was the direct cause of the following exception:
+
+    def test_audit_outbox_and_counters_are_identical_after_dual_writes():
+        for table in ("members", "leases", "invoices", "audit_events", "outbox_events", "counters"):
+>           sqlite_copy, pg_copy = sqlite_rows(table), pg_rows(table)
+
+/tests/test_12_audit_outbox_parity.py:6: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+/tests/conftest.py:152: in pg_rows
+    rows = conn.execute(sa.text(f"SELECT {cols} FROM {table} ORDER BY {_key(table)}")).all()
+/usr/local/lib/python3.11/site-packages/sqlalchemy/engine/base.py:1418: in execute
+    return meth(
+/usr/local/lib/python3.11/site-packages/sqlalchemy/sql/elements.py:515: in _execute_on_connection
+    return connection._execute_clauseelement(
+/usr/local/lib/python3.11/site-packages/sqlalchemy/engine/base.py:1640: in _execute_clauseelement
+    ret = self._execute_context(
+/usr/local/lib/python3.11/site-packages/sqlalchemy/engine/base.py:1846: in _execute_context
+    return self._exec_single_context(
+/usr/local/lib/python3.11/site-packages/sqlalchemy/engine/base.py:1986: in _exec_single_context
+    self._handle_dbapi_exception(
+/usr/local/lib/python3.11/site-packages/sqlalchemy/engine/base.py:2355: in _handle_dbapi_exception
+    raise sqlalchemy_exception.with_traceback(exc_info[2]) from e
+/usr/local/lib/python3.11/site-packages/sqlalchemy/engine/base.py:1967: in _exec_single_context
+    self.dialect.do_execute(
+/usr/local/lib/python3.11/site-packages/sqlalchemy/engine/default.py:941: in do_execute
+    cursor.execute(statement, parameters)
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+self = <psycopg.Cursor [closed] [IDLE] (host=db database=memberhub) at 0x7d998a7b0720>
+query = 'SELECT id, name, tier, status, seat_limit, created_at, updated_at, deleted_at FROM members ORDER BY id'
+params = {}
+
+    def execute(
+        self,
+        query: Query,
+        params: Params | None = None,
+        *,
+        prepare: bool | None = None,
+        binary: bool | None = None,
+    ) -> Self:
+        """
+        Execute a query or command to the database.
+        """
+        try:
+            with self._conn.lock:
+                self._conn.wait(
+                    self._execute_gen(query, params, prepare=prepare, binary=binary)
+                )
+        except e._NO_TRACEBACK as ex:
+>           raise ex.with_traceback(None)
+E           sqlalchemy.exc.ProgrammingError: (psycopg.errors.UndefinedTable) relation "members" does not exist
+E           LINE 1: ...at_limit, created_at, updated_at, deleted_at FROM members OR...
+E                                                                        ^
+E           [SQL: SELECT id, name, tier, status, seat_limit, created_at, updated_at, deleted_at FROM members ORDER BY id]
+E           (Background on this error at: https://sqlalche.me/e/20/f405)
+
+/usr/local/lib/python3.11/site-packages/psycopg/cursor.py:97: ProgrammingError
+__________ test_postgres_partial_unique_indexes_and_check_constraints __________
+
+    def test_postgres_partial_unique_indexes_and_check_constraints():
+        try:
+            set_state("postgres", "postgres")
+>           indexdef = pg_scalar(
+                "SELECT indexdef FROM pg_indexes WHERE schemaname='public' AND indexname='uq_invoices_live_period'"
+            )
+
+/tests/test_13_constraints.py:48: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+/tests/conftest.py:158: in pg_scalar
+    return conn.execute(sa.text(sql), params or {}).scalar_one()
+/usr/local/lib/python3.11/site-packages/sqlalchemy/engine/result.py:1464: in scalar_one
+    return self._only_one_row(
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+self = <sqlalchemy.engine.cursor.CursorResult object at 0x7d998a70eb30>
+raise_for_second_row = True, raise_for_none = True, scalar = True
+
+    def _only_one_row(
+        self,
+        raise_for_second_row: bool,
+        raise_for_none: bool,
+        scalar: bool,
+    ) -> Optional[_R]:
+        onerow = self._fetchone_impl
+    
+        row: Optional[_InterimRowType[Any]] = onerow(hard_close=True)
+        if row is None:
+            if raise_for_none:
+>               raise exc.NoResultFound(
+                    "No row was found when one was required"
+                )
+E               sqlalchemy.exc.NoResultFound: No row was found when one was required
+
+/usr/local/lib/python3.11/site-packages/sqlalchemy/engine/result.py:752: NoResultFound
+_____ test_full_cutover_reads_and_writes_postgres_only_with_pg_concurrency _____
+
+client = <httpx.Client object at 0x7d998a388890>
+
+    def test_full_cutover_reads_and_writes_postgres_only_with_pg_concurrency(client):
+        set_state("postgres", "postgres")
+>       member = create_member(client, "Cutover Probe", tier="silver")
+
+/tests/test_14_full_cutover.py:10: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+client = <httpx.Client object at 0x7d998a388890>, name = 'Cutover Probe'
+tier = 'silver', status = 'active', seat_limit = 5
+
+    def create_member(client, name: str, tier: str = "silver", status: str = "active", seat_limit: int = 5) -> dict:
+        r = client.post("/members", json={"name": name, "tier": tier, "status": status, "seat_limit": seat_limit})
+>       assert r.status_code == 201, r.text
+E       AssertionError: Internal Server Error
+E       assert 500 == 201
+E        +  where 500 = <Response [500 Internal Server Error]>.status_code
+
+/tests/conftest.py:172: AssertionError
+==================================== PASSES ====================================
+=========================== short test summary info ============================
+PASSED ../tests/test_01_healthz_and_routes.py::test_healthz_reports_v2_backends_and_twelve_routes
+FAILED ../tests/test_02_alembic_roundtrip.py::test_alembic_upgrade_idempotent_and_downgrade_roundtrip
+FAILED ../tests/test_03_backfill_report.py::test_backfill_is_idempotent_and_report_hashes_match
+FAILED ../tests/test_04_data_fidelity.py::test_postgres_types_and_row_level_fidelity
+FAILED ../tests/test_05_full_parity.py::test_every_row_in_six_tables_matches_between_sqlite_and_postgres
+FAILED ../tests/test_06_dual_write.py::test_dual_write_modes_keep_sqlite_and_postgres_identical
+FAILED ../tests/test_07_rollback.py::test_rollback_to_sqlite_keeps_dual_written_rows_readable
+FAILED ../tests/test_08_rest_contract.py::test_rest_contract_end_to_end_and_validation_parity
+FAILED ../tests/test_09_pricing_half_cent.py::test_decimal_half_up_pricing_matches_on_both_backends
+FAILED ../tests/test_10_concurrent_pay.py::test_concurrent_pay_is_idempotent_in_dual_mode
+FAILED ../tests/test_11_concurrent_issue.py::test_concurrent_invoice_issue_is_idempotent_in_dual_mode
+FAILED ../tests/test_12_audit_outbox_parity.py::test_audit_outbox_and_counters_are_identical_after_dual_writes
+FAILED ../tests/test_13_constraints.py::test_postgres_partial_unique_indexes_and_check_constraints
+FAILED ../tests/test_14_full_cutover.py::test_full_cutover_reads_and_writes_postgres_only_with_pg_concurrency
+13 failed, 1 passed in 106.78s (0:01:46)
+REWARD=0
+ Container mh8241-mut-m6_downgrade_leaves_tables-verifier-run-9fba951a51d7 Creating 
+ Container mh8241-mut-m6_downgrade_leaves_tables-verifier-run-9fba951a51d7 Created 
+verifier_exit=1 reward=0
+13 failed, 1 passed in 106.78s (0:01:46)
+REWARD=0
+{"name": "mut-m6_downgrade_leaves_tables", "mode": "mutant", "mutant": "m6_downgrade_leaves_tables", "verifier_exit": 1, "reward": "0", "elapsed_sec": 214.5, "app_dir": "E:\\AI\u63a5\u5355\\Clawhunt-6\\delivery\\work\\8241\\runs\\mut-m6_downgrade_leaves_tables\\app"}

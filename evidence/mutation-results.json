@@ -1,0 +1,140 @@
+{
+  "schema": "mutation-results-v1",
+  "killed": 8,
+  "survived": 0,
+  "mutants": {
+    "m1_drop_partial_where": {
+      "file": "migrations/versions/0001_v2_schema.py",
+      "description": "Drop WHERE deleted_at IS NULL from the live-period unique index (soft-deleted duplicates become impossible / index no longer partial)",
+      "expected_killer": "test_13_constraints",
+      "scenario": "mut-m1_drop_partial_where",
+      "harness_exit": 1,
+      "reward": "0",
+      "killed": true,
+      "failed_tests": [
+        "test_13_constraints.py"
+      ],
+      "setup_errors": 0,
+      "pytest_summary": "1 failed, 13 passed in 104.96s (0:01:44)",
+      "elapsed_sec": 135.1
+    },
+    "m2_backfill_no_idempotency": {
+      "file": "memberhub/ops/backfill.py",
+      "description": "Backfill loses ON CONFLICT DO NOTHING, so a second run fails on duplicate keys",
+      "expected_killer": "test_03_backfill_report (and fixture re-run)",
+      "scenario": "mut-m2_backfill_no_idempotency",
+      "harness_exit": 1,
+      "reward": "0",
+      "killed": true,
+      "failed_tests": [],
+      "setup_errors": 14,
+      "pytest_summary": "14 errors in 16.49s",
+      "elapsed_sec": 72.2
+    },
+    "m3_float_pricing": {
+      "file": "memberhub/pricing.py",
+      "description": "Replace Decimal ROUND_HALF_UP discount with binary float round() (banker's rounding)",
+      "expected_killer": "test_09_pricing_half_cent",
+      "scenario": "mut-m3_float_pricing",
+      "harness_exit": 1,
+      "reward": "0",
+      "killed": true,
+      "failed_tests": [
+        "test_09_pricing_half_cent.py"
+      ],
+      "setup_errors": 0,
+      "pytest_summary": "1 failed, 13 passed in 96.74s (0:01:36)",
+      "elapsed_sec": 183.1
+    },
+    "m4_cutover_reads_old_store": {
+      "file": "memberhub/stores.py",
+      "description": "Read backend ignores postgres and always reads the old SQLite store",
+      "expected_killer": "test_14_full_cutover",
+      "scenario": "mut-m4_cutover_reads_old_store",
+      "harness_exit": 1,
+      "reward": "0",
+      "killed": true,
+      "failed_tests": [
+        "test_14_full_cutover.py"
+      ],
+      "setup_errors": 0,
+      "pytest_summary": "1 failed, 13 passed in 128.10s (0:02:08)",
+      "elapsed_sec": 200.6
+    },
+    "m5_outbox_unique_removed": {
+      "file": "migrations/versions/0001_v2_schema.py",
+      "description": "Remove uniqueness from the outbox dedupe index",
+      "expected_killer": "test_13_constraints",
+      "scenario": "mut-m5_outbox_unique_removed",
+      "harness_exit": 1,
+      "reward": "0",
+      "killed": true,
+      "failed_tests": [
+        "test_13_constraints.py"
+      ],
+      "setup_errors": 0,
+      "pytest_summary": "1 failed, 13 passed in 262.16s (0:04:22)",
+      "elapsed_sec": 345.5
+    },
+    "m6_downgrade_leaves_tables": {
+      "file": "migrations/versions/0001_v2_schema.py",
+      "description": "downgrade base forgets to drop audit_events, outbox_events and counters",
+      "expected_killer": "test_02_alembic_roundtrip",
+      "scenario": "mut-m6_downgrade_leaves_tables",
+      "harness_exit": 1,
+      "reward": "0",
+      "killed": true,
+      "failed_tests": [
+        "test_02_alembic_roundtrip.py",
+        "test_03_backfill_report.py",
+        "test_04_data_fidelity.py",
+        "test_05_full_parity.py",
+        "test_06_dual_write.py",
+        "test_07_rollback.py",
+        "test_08_rest_contract.py",
+        "test_09_pricing_half_cent.py",
+        "test_10_concurrent_pay.py",
+        "test_11_concurrent_issue.py",
+        "test_12_audit_outbox_parity.py",
+        "test_13_constraints.py",
+        "test_14_full_cutover.py"
+      ],
+      "setup_errors": 0,
+      "pytest_summary": "13 failed, 1 passed in 106.78s (0:01:46)",
+      "elapsed_sec": 229.8
+    },
+    "m7_rename_contract_field": {
+      "file": "memberhub/service.py",
+      "description": "Rename the invoice payload field amount_cents to amount",
+      "expected_killer": "test_08_rest_contract (and test_14)",
+      "scenario": "mut-m7_rename_contract_field",
+      "harness_exit": 1,
+      "reward": "0",
+      "killed": true,
+      "failed_tests": [
+        "test_08_rest_contract.py",
+        "test_09_pricing_half_cent.py",
+        "test_10_concurrent_pay.py",
+        "test_11_concurrent_issue.py",
+        "test_12_audit_outbox_parity.py",
+        "test_14_full_cutover.py"
+      ],
+      "setup_errors": 0,
+      "pytest_summary": "6 failed, 8 passed in 189.65s (0:03:09)",
+      "elapsed_sec": 299.7
+    },
+    "m8_truncate_backfill": {
+      "file": "memberhub/ops/backfill.py",
+      "description": "Backfill silently truncates audit_events to 2500 rows",
+      "expected_killer": "test_03_backfill_report / test_05_full_parity",
+      "scenario": "mut-m8_truncate_backfill",
+      "harness_exit": 1,
+      "reward": "0",
+      "killed": true,
+      "failed_tests": [],
+      "setup_errors": 14,
+      "pytest_summary": "14 errors in 47.74s",
+      "elapsed_sec": 114.4
+    }
+  }
+}
